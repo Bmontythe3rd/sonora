@@ -1,0 +1,22 @@
+services:
+  sonora:
+    build: .
+    container_name: sonora
+    restart: unless-stopped
+    ports:
+      - "4533:4533"
+    environment:
+      SONORA_MUSIC_DIR: /music
+      SONORA_DATA_DIR: /data
+      SONORA_ENABLE_ENRICHMENT: "true"
+      SONORA_SCAN_INTERVAL_MIN: "30"
+      SONORA_WATCH_MUSIC_DIR: "true"
+      # Optional: set a fixed JWT signing secret (auto-generated in /data/.jwt_secret if omitted)
+      # SONORA_JWT_SECRET: "change-me-to-a-long-random-string"
+    volumes:
+      # Replace ./music with the path to your music collection on the host
+      - ./music:/music:ro
+      - sonora_data:/data
+
+volumes:
+  sonora_data:

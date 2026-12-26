@@ -1,0 +1,15 @@
+/dist/
+/data/
+/music/
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+web/yarn.lock
+*.tsbuildinfo
+android/.gradle/
+android/app/build/
+android/local.properties
+*.apk
+*.db
+*.db-shm
+*.db-wal
