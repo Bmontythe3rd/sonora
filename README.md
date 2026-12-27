@@ -15,8 +15,9 @@
 
 ## Documentation
 
+- **[Step-by-Step Setup & Installation Guide](docs/SETUP_GUIDE.md)** — Complete walkthrough from fresh server (Docker or Ubuntu) to 2FA setup, NAS connection, HTTPS remote access, Android APK sideloading, and backups.
 - **[Full Architecture Guide (Backend → Frontend → Android)](docs/ARCHITECTURE.md)** — System diagrams, Go packages, SQLite schema, REST API reference, security/2FA design, React audio engine, and Android Media3 architecture.
-- **[Music Ingestion & NAS Setup Guide](docs/MUSIC_AND_NAS_GUIDE.md)** — Step-by-step instructions for SMB/CIFS NAS shares, NFS mounts, local folders, metadata/artwork auto-discovery, and supported formats.
+- **[Music Ingestion & NAS Setup Guide](docs/MUSIC_AND_NAS_GUIDE.md)** — Deep dive into SMB/CIFS NAS shares, NFS mounts, local folders, metadata/artwork auto-discovery, and supported formats.
 
 ---
 
