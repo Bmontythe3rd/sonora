@@ -1,5 +1,25 @@
 export type UserRole = 'admin' | 'curator' | 'listener';
 
+export interface MusicSource {
+  id: string;
+  name: string;
+  type: 'smb' | 'local';
+  syncMode: 'stream' | 'mirror';
+  localPath: string;
+  host: string;
+  port: number;
+  share: string;
+  subpath: string;
+  username: string;
+  hasPassword: boolean;
+  domain: string;
+  enabled: boolean;
+  lastSyncAt: number;
+  lastError: string;
+  trackCount: number;
+  createdAt: number;
+}
+
 export interface User {
   id: string;
   username: string;

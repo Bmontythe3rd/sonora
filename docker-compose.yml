@@ -11,12 +11,21 @@ services:
       SONORA_ENABLE_ENRICHMENT: "true"
       SONORA_SCAN_INTERVAL_MIN: "30"
       SONORA_WATCH_MUSIC_DIR: "true"
-      # Optional: set a fixed JWT signing secret (auto-generated in /data/.jwt_secret if omitted)
+      # Optional: set a fixed master secret for JWTs and encrypted NAS passwords
+      # (auto-generated and persisted in /data/.jwt_secret if omitted)
       # SONORA_JWT_SECRET: "change-me-to-a-long-random-string"
     volumes:
-      # Replace ./music with the path to your music collection on the host
+      # Option A (Recommended): Add SMB/CIFS NAS shares directly inside Admin -> Music Sources (no mount needed!)
+      # Option B: Mount a local host directory (or replace ./music with /mnt/nas/music)
       - ./music:/music:ro
+      # Option C: Or swap the line above for `nas_music:/music:ro` and uncomment the NFS volume below:
       - sonora_data:/data
 
 volumes:
   sonora_data:
+  # nas_music:
+  #   driver: local
+  #   driver_opts:
+  #     type: nfs
+  #     o: addr=192.168.1.50,ro,nfsvers=4,soft,timeo=180
+  #     device: ":/volume1/music"

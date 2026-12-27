@@ -97,6 +97,14 @@ func (c *Config) ArtworkDir() string {
 	return filepath.Join(c.DataDir, "artwork")
 }
 
+func (c *Config) NASMirrorDir() string {
+	return filepath.Join(c.DataDir, "nas-mirrors")
+}
+
+func (c *Config) NASCacheDir() string {
+	return filepath.Join(c.DataDir, "nas-cache")
+}
+
 func (c *Config) DBPath() string {
 	return filepath.Join(c.DataDir, "sonora.db")
 }

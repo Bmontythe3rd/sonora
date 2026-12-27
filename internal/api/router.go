@@ -109,6 +109,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/admin/users/{id}/reset-2fa", s.requireAdmin(http.HandlerFunc(s.handleResetUser2FA)))
 	mux.Handle("POST /api/admin/users/{id}/revoke-sessions", s.requireAdmin(http.HandlerFunc(s.handleRevokeUserSessions)))
 
+	// Admin Music Sources (SMB/CIFS NAS shares & additional local/NFS folders)
+	mux.Handle("GET /api/admin/sources", s.requireAdmin(http.HandlerFunc(s.handleListSources)))
+	mux.Handle("POST /api/admin/sources/test", s.requireAdmin(http.HandlerFunc(s.handleTestSource)))
+	mux.Handle("POST /api/admin/sources", s.requireAdmin(http.HandlerFunc(s.handleCreateSource)))
+	mux.Handle("PUT /api/admin/sources/{id}", s.requireAdmin(http.HandlerFunc(s.handleUpdateSource)))
+	mux.Handle("POST /api/admin/sources/{id}/scan", s.requireAdmin(http.HandlerFunc(s.handleScanSource)))
+	mux.Handle("DELETE /api/admin/sources/{id}", s.requireAdmin(http.HandlerFunc(s.handleDeleteSource)))
+
 	// Embedded React SPA
 	mux.Handle("/", s.spaHandler())
 

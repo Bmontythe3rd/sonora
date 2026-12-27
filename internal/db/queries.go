@@ -162,10 +162,10 @@ func (d *DB) UpsertTrack(t *Track) error {
 	_, err := d.Exec(
 		`INSERT INTO tracks (
 			id, album_id, artist_id, album_artist, title, track_number, disc_number,
-			duration_sec, year, genre, file_path, file_size, file_mtime,
+			duration_sec, year, genre, file_path, source_id, file_size, file_mtime,
 			format, codec, bitrate, sample_rate, bit_depth, channels,
 			artwork_id, lyrics, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(file_path) DO UPDATE SET
 			album_id = excluded.album_id,
 			artist_id = excluded.artist_id,
@@ -176,6 +176,7 @@ func (d *DB) UpsertTrack(t *Track) error {
 			duration_sec = excluded.duration_sec,
 			year = excluded.year,
 			genre = excluded.genre,
+			source_id = excluded.source_id,
 			file_size = excluded.file_size,
 			file_mtime = excluded.file_mtime,
 			format = excluded.format,
@@ -188,7 +189,7 @@ func (d *DB) UpsertTrack(t *Track) error {
 			lyrics = CASE WHEN excluded.lyrics != '' THEN excluded.lyrics ELSE tracks.lyrics END,
 			updated_at = excluded.updated_at`,
 		t.ID, t.AlbumID, t.ArtistID, t.AlbumArtist, t.Title, t.TrackNumber, t.DiscNumber,
-		t.DurationSec, t.Year, t.Genre, t.FilePath, t.FileSize, t.FileMtime,
+		t.DurationSec, t.Year, t.Genre, t.FilePath, t.SourceID, t.FileSize, t.FileMtime,
 		t.Format, t.Codec, t.Bitrate, t.SampleRate, t.BitDepth, t.Channels,
 		t.ArtworkID, t.Lyrics, now, now,
 	)
@@ -356,7 +357,7 @@ func (d *DB) ResetEnrichmentFlags() error {
 const trackSelectCols = `
 	t.id, t.album_id, al.title, t.artist_id, ar.name, t.album_artist,
 	t.title, t.track_number, t.disc_number, t.duration_sec, t.year, t.genre,
-	t.file_path, t.file_size, t.file_mtime, t.format, t.codec,
+	t.file_path, t.source_id, t.file_size, t.file_mtime, t.format, t.codec,
 	t.bitrate, t.sample_rate, t.bit_depth, t.channels,
 	CASE WHEN t.artwork_id != '' THEN t.artwork_id ELSE al.artwork_id END,
 	al.dominant_color, t.lyrics, t.play_count, t.last_played_at,
@@ -370,7 +371,7 @@ func scanTrack(scanner interface{ Scan(dest ...any) error }) (Track, error) {
 	err := scanner.Scan(
 		&t.ID, &t.AlbumID, &t.AlbumTitle, &t.ArtistID, &t.ArtistName, &t.AlbumArtist,
 		&t.Title, &t.TrackNumber, &t.DiscNumber, &t.DurationSec, &t.Year, &t.Genre,
-		&t.FilePath, &t.FileSize, &t.FileMtime, &t.Format, &t.Codec,
+		&t.FilePath, &t.SourceID, &t.FileSize, &t.FileMtime, &t.Format, &t.Codec,
 		&t.Bitrate, &t.SampleRate, &t.BitDepth, &t.Channels,
 		&t.ArtworkID, &t.DominantColor, &t.Lyrics, &t.PlayCount, &t.LastPlayedAt,
 		&liked, &t.CreatedAt, &t.UpdatedAt,

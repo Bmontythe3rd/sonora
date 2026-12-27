@@ -3,6 +3,7 @@ import {
   Edit3,
   KeyRound,
   LogOut,
+  Network,
   Plus,
   Shield,
   ShieldCheck,
@@ -13,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { MusicSourcesPanel } from '../components/MusicSourcesPanel';
 import type { User, UserRole } from '../types';
 
 function formatRelativeTime(unixSec: number): string {
@@ -25,6 +27,7 @@ function formatRelativeTime(unixSec: number): string {
 }
 
 export const AdminView: React.FC<{ currentUser: User }> = ({ currentUser }) => {
+  const [activeTab, setActiveTab] = useState<'users' | 'sources'>('users');
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -194,20 +197,53 @@ export const AdminView: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             <Shield className="w-4 h-4" />
             Admin Console
           </div>
-          <h1 className="text-3xl font-black tracking-tight mt-1">Users & Access Control</h1>
+          <h1 className="text-3xl font-black tracking-tight mt-1">
+            {activeTab === 'users' ? 'Users & Access Control' : 'Music Sources (NAS & Folders)'}
+          </h1>
           <p className="text-sm text-[#B3B3B3] mt-1">
-            Manage family & personal accounts, role-based access permissions, active sessions, and 2FA protection.
+            {activeTab === 'users'
+              ? 'Manage family & personal accounts, role-based access permissions, active sessions, and 2FA protection.'
+              : 'Pull and stream music directly from SMB/CIFS NAS shares or OS-mounted NFS/local directories.'}
           </p>
         </div>
 
+        {activeTab === 'users' && (
+          <button
+            onClick={openCreateModal}
+            className="px-5 py-2.5 rounded-full bg-[#1DB954] hover:bg-[#1ED760] text-black font-bold text-sm flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-transform"
+          >
+            <Plus className="w-4 h-4 stroke-[2.8]" />
+            Add User
+          </button>
+        )}
+      </div>
+
+      {/* Admin Section Tabs */}
+      <div className="flex items-center gap-2 border-b border-white/10 pb-3">
         <button
-          onClick={openCreateModal}
-          className="px-5 py-2.5 rounded-full bg-[#1DB954] hover:bg-[#1ED760] text-black font-bold text-sm flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-transform"
+          onClick={() => setActiveTab('users')}
+          className={`px-4 py-2 rounded-full text-sm font-bold flex items-center gap-2 transition-colors ${
+            activeTab === 'users' ? 'bg-white text-black' : 'bg-[#181818] text-[#B3B3B3] hover:text-white'
+          }`}
         >
-          <Plus className="w-4 h-4 stroke-[2.8]" />
-          Add User
+          <Users className="w-4 h-4" />
+          Users &amp; Access Control
+        </button>
+        <button
+          onClick={() => setActiveTab('sources')}
+          className={`px-4 py-2 rounded-full text-sm font-bold flex items-center gap-2 transition-colors ${
+            activeTab === 'sources' ? 'bg-white text-black' : 'bg-[#181818] text-[#B3B3B3] hover:text-white'
+          }`}
+        >
+          <Network className="w-4 h-4" />
+          Music Sources (NAS)
         </button>
       </div>
+
+      {activeTab === 'sources' ? (
+        <MusicSourcesPanel />
+      ) : (
+        <>
 
       {notice && (
         <div className="px-4 py-3 rounded-lg bg-[#1DB954]/15 border border-[#1DB954]/40 text-sm text-[#1ED760]">
@@ -579,6 +615,8 @@ export const AdminView: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

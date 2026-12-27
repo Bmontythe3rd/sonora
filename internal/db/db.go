@@ -157,6 +157,25 @@ CREATE TABLE IF NOT EXISTS settings (
 	value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS music_sources (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	type TEXT NOT NULL,
+	sync_mode TEXT NOT NULL DEFAULT 'stream',
+	local_path TEXT NOT NULL DEFAULT '',
+	host TEXT NOT NULL DEFAULT '',
+	port INTEGER NOT NULL DEFAULT 445,
+	share TEXT NOT NULL DEFAULT '',
+	subpath TEXT NOT NULL DEFAULT '',
+	username TEXT NOT NULL DEFAULT '',
+	password_enc TEXT NOT NULL DEFAULT '',
+	domain TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	last_sync_at INTEGER NOT NULL DEFAULT 0,
+	last_error TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre);
@@ -184,6 +203,7 @@ CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_i
 		`ALTER TABLE users ADD COLUMN totp_recovery_hashes TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1`,
 		`ALTER TABLE users ADD COLUMN last_login_at INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tracks ADD COLUMN source_id TEXT NOT NULL DEFAULT ''`,
 	}
 	for _, stmt := range alterCols {
 		_, _ = d.Exec(stmt)

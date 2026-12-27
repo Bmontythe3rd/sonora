@@ -64,6 +64,11 @@ var (
 
 // ProbeFile extracts metadata and stream details from any FFmpeg-supported audio file.
 func ProbeFile(ctx context.Context, ffprobePath, filePath, musicRoot string) (*ProbedTrack, error) {
+	return ProbeFileWithVirtualPath(ctx, ffprobePath, filePath, filePath, musicRoot)
+}
+
+// ProbeFileWithVirtualPath probes diskPath while applying folder/filename heuristics using virtualPath.
+func ProbeFileWithVirtualPath(ctx context.Context, ffprobePath, diskPath, virtualPath, musicRoot string) (*ProbedTrack, error) {
 	pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -72,12 +77,12 @@ func ProbeFile(ctx context.Context, ffprobePath, filePath, musicRoot string) (*P
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
-		filePath,
+		diskPath,
 	)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("ffprobe %s: %w", filePath, err)
+		return nil, fmt.Errorf("ffprobe %s: %w", virtualPath, err)
 	}
 
 	var parsed ffprobeOutput
@@ -92,7 +97,7 @@ func ProbeFile(ctx context.Context, ffprobePath, filePath, musicRoot string) (*P
 	}
 
 	pt := &ProbedTrack{
-		Format:     FormatFromPath(filePath),
+		Format:     FormatFromPath(virtualPath),
 		DiscNumber: 1,
 		Channels:   2,
 	}
@@ -145,7 +150,7 @@ func ProbeFile(ctx context.Context, ffprobePath, filePath, musicRoot string) (*P
 	}
 
 	if !foundAudio {
-		return nil, fmt.Errorf("no audio stream in %s", filePath)
+		return nil, fmt.Errorf("no audio stream in %s", virtualPath)
 	}
 
 	pt.Title = firstTag(tags, "title")
@@ -158,16 +163,16 @@ func ProbeFile(ctx context.Context, ffprobePath, filePath, musicRoot string) (*P
 	pt.DiscNumber = parseSlashInt(firstTag(tags, "disc", "discnumber", "tpos"), 1)
 	pt.Lyrics = firstTag(tags, "lyrics", "unsyncedlyrics", "lyrics-eng", "uslt")
 
-	// Fallback: check for sidecar .lrc lyrics file
-	if pt.Lyrics == "" {
-		lrcPath := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + ".lrc"
+	// Fallback: check for sidecar .lrc lyrics file on disk
+	if pt.Lyrics == "" && diskPath == virtualPath {
+		lrcPath := strings.TrimSuffix(diskPath, filepath.Ext(diskPath)) + ".lrc"
 		if b, err := os.ReadFile(lrcPath); err == nil && len(b) > 0 && len(b) < 256*1024 {
 			pt.Lyrics = strings.TrimSpace(string(b))
 		}
 	}
 
 	// Smart folder & filename fallback when files are untagged or partially tagged
-	applyPathHeuristics(pt, filePath, musicRoot)
+	applyPathHeuristics(pt, virtualPath, musicRoot)
 
 	if pt.AlbumArtist == "" {
 		pt.AlbumArtist = pt.Artist

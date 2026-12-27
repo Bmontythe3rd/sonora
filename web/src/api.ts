@@ -4,6 +4,7 @@ import type {
   GenreSummary,
   HomeData,
   LibraryStats,
+  MusicSource,
   Playlist,
   ScanStatus,
   SearchResults,
@@ -211,6 +212,31 @@ export const api = {
     request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}/revoke-sessions`, {
       method: 'POST',
     }),
+
+  // Admin Music Sources (NAS & Local/NFS Folders)
+  adminSources: () => request<{ sources: MusicSource[]; defaultDir: string }>('/api/admin/sources'),
+  adminTestSource: (payload: Record<string, unknown>) =>
+    request<{ ok: boolean; message: string }>('/api/admin/sources/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminCreateSource: (payload: Record<string, unknown>) =>
+    request<{ source: MusicSource }>('/api/admin/sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminUpdateSource: (id: string, payload: Record<string, unknown>) =>
+    request<{ source: MusicSource }>(`/api/admin/sources/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  adminScanSource: (id: string, full = false) =>
+    request<{ started: boolean; status: ScanStatus }>(
+      `/api/admin/sources/${encodeURIComponent(id)}/scan?full=${full}`,
+      { method: 'POST' }
+    ),
+  adminDeleteSource: (id: string) =>
+    request<{ ok: boolean }>(`/api/admin/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
 export function formatDuration(sec: number): string {

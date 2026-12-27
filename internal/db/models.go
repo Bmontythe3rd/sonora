@@ -66,6 +66,7 @@ type Track struct {
 	Year          int     `json:"year"`
 	Genre         string  `json:"genre"`
 	FilePath      string  `json:"-"`
+	SourceID      string  `json:"sourceId,omitempty"`
 	FileSize      int64   `json:"fileSize"`
 	FileMtime     int64   `json:"-"`
 	Format        string  `json:"format"`
@@ -119,4 +120,25 @@ type SearchResults struct {
 	Albums    []Album    `json:"albums"`
 	Artists   []Artist   `json:"artists"`
 	Playlists []Playlist `json:"playlists"`
+}
+
+type MusicSource struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`     // "smb" or "local"
+	SyncMode    string `json:"syncMode"` // "stream" or "mirror"
+	LocalPath   string `json:"localPath"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	Share       string `json:"share"`
+	Subpath     string `json:"subpath"`
+	Username    string `json:"username"`
+	PasswordEnc string `json:"-"`
+	HasPassword bool   `json:"hasPassword"`
+	Domain      string `json:"domain"`
+	Enabled     bool   `json:"enabled"`
+	LastSyncAt  int64  `json:"lastSyncAt"`
+	LastError   string `json:"lastError"`
+	TrackCount  int    `json:"trackCount"`
+	CreatedAt   int64  `json:"createdAt"`
 }

@@ -332,13 +332,6 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wantOriginal := quality == "" || quality == "original" || quality == "raw"
-	if wantOriginal && offsetSec <= 0 && media.CanDirectPlay(track.Format, track.Codec) {
-		if err := s.transcoder.ServeDirect(w, r, track.FilePath, track.Format); err != nil {
-			writeError(w, http.StatusNotFound, "audio file missing on disk")
-		}
-		return
-	}
-
 	bitrate := 256
 	if !wantOriginal {
 		if b, err := strconv.Atoi(strings.TrimSuffix(quality, "k")); err == nil && b > 0 {
@@ -352,6 +345,19 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	if targetFmt == "" {
 		targetFmt = "mp3"
+	}
+
+	// Direct SMB2/3 NAS track streaming & transcoding
+	if strings.HasPrefix(track.FilePath, "smb://") {
+		s.streamSMBTrack(w, r, track, wantOriginal, targetFmt, bitrate, offsetSec)
+		return
+	}
+
+	if wantOriginal && offsetSec <= 0 && media.CanDirectPlay(track.Format, track.Codec) {
+		if err := s.transcoder.ServeDirect(w, r, track.FilePath, track.Format); err != nil {
+			writeError(w, http.StatusNotFound, "audio file missing on disk")
+		}
+		return
 	}
 
 	if err := s.transcoder.StreamTranscode(r.Context(), w, track.FilePath, targetFmt, bitrate, offsetSec); err != nil && r.Context().Err() == nil {

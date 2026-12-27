@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Transcoder handles direct byte-range streaming and on-the-fly FFmpeg transcoding.
@@ -48,6 +49,15 @@ func (t *Transcoder) ServeDirect(w http.ResponseWriter, r *http.Request, filePat
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	http.ServeContent(w, r, filepath.Base(filePath), info.ModTime(), f)
 	return nil
+}
+
+// ServeDirectReader streams any seekable audio reader (such as a live SMB2 NAS file) with HTTP Range support.
+func (t *Transcoder) ServeDirectReader(w http.ResponseWriter, r *http.Request, name string, modTime time.Time, format string, rs io.ReadSeeker) {
+	w.Header().Set("Content-Type", MimeForFormat(format))
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("X-Sonora-Transcoded", "false")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, name, modTime, rs)
 }
 
 // StreamTranscode converts any FFmpeg-readable audio file on the fly to MP3, Opus, or AAC.
