@@ -50,6 +50,17 @@ CREATE TABLE IF NOT EXISTS users (
 	display_name TEXT NOT NULL,
 	password_hash TEXT NOT NULL,
 	is_admin INTEGER NOT NULL DEFAULT 0,
+	role TEXT NOT NULL DEFAULT 'listener',
+	is_active INTEGER NOT NULL DEFAULT 1,
+	can_stream INTEGER NOT NULL DEFAULT 1,
+	can_manage_playlists INTEGER NOT NULL DEFAULT 1,
+	can_download INTEGER NOT NULL DEFAULT 1,
+	totp_enabled INTEGER NOT NULL DEFAULT 0,
+	totp_secret TEXT NOT NULL DEFAULT '',
+	totp_pending_secret TEXT NOT NULL DEFAULT '',
+	totp_recovery_hashes TEXT NOT NULL DEFAULT '',
+	token_version INTEGER NOT NULL DEFAULT 1,
+	last_login_at INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL
 );
 
@@ -157,7 +168,29 @@ CREATE INDEX IF NOT EXISTS idx_likes_user_time ON likes(user_id, created_at DESC
 CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_id, position ASC);
 `
 	_, err := d.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+	// Backwards-compatible column migrations for existing Sonora databases
+	alterCols := []string{
+		`ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'listener'`,
+		`ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE users ADD COLUMN can_stream INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE users ADD COLUMN can_manage_playlists INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE users ADD COLUMN can_download INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN totp_pending_secret TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN totp_recovery_hashes TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE users ADD COLUMN last_login_at INTEGER NOT NULL DEFAULT 0`,
+	}
+	for _, stmt := range alterCols {
+		_, _ = d.Exec(stmt)
+	}
+	// Ensure legacy admin rows have role='admin'
+	_, _ = d.Exec(`UPDATE users SET role = 'admin' WHERE is_admin = 1 AND role != 'admin'`)
+	return nil
 }
 
 func NowUnix() int64 {

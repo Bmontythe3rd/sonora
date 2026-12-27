@@ -7,13 +7,17 @@ data class UserDto(
     val id: String = "",
     val username: String = "",
     val displayName: String = "",
-    val isAdmin: Boolean = false
+    val isAdmin: Boolean = false,
+    val role: String = "listener",
+    val totpEnabled: Boolean = false
 )
 
 @Serializable
 data class AuthResponse(
     val token: String = "",
-    val user: UserDto = UserDto()
+    val user: UserDto = UserDto(),
+    val requires2FA: Boolean = false,
+    val challengeToken: String = ""
 )
 
 @Serializable

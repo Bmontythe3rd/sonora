@@ -1,18 +1,23 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Home, LogOut, Search, Settings, Heart } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Home, LogOut, Search, Settings, Shield, Heart } from 'lucide-react';
 import { api, getToken, setToken } from './api';
 import { PlayerBar } from './components/PlayerBar';
 import { RightDrawer } from './components/RightDrawer';
 import { Sidebar } from './components/Sidebar';
 import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import type { Album, Artist, HomeData, Playlist, Route, User } from './types';
+import { AdminView } from './views/AdminView';
 import { AuthView } from './views/AuthView';
 import { AlbumView, ArtistView, GenreView, LikesView, PlaylistView } from './views/DetailViews';
 import { HomeView } from './views/HomeView';
 import { SearchView } from './views/SearchView';
 import { SettingsView } from './views/SettingsView';
 
-const Shell: React.FC<{ user: User; onLogout: () => void }> = ({ user, onLogout }) => {
+const Shell: React.FC<{ user: User; onUserUpdated: (u: User) => void; onLogout: () => void }> = ({
+  user,
+  onUserUpdated,
+  onLogout,
+}) => {
   const { playTrack } = usePlayer();
   const [history, setHistory] = useState<Route[]>([{ page: 'home' }]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -109,6 +114,7 @@ const Shell: React.FC<{ user: User; onLogout: () => void }> = ({ user, onLogout 
       <div className="flex-1 flex gap-2 p-2 pb-0 min-h-0 overflow-hidden">
         <Sidebar
           route={route}
+          isAdmin={user.isAdmin}
           onNavigate={navigate}
           playlists={playlists}
           albums={albums}
@@ -153,6 +159,11 @@ const Shell: React.FC<{ user: User; onLogout: () => void }> = ({ user, onLogout 
                 <button onClick={() => navigate({ page: 'settings' })} className="p-2 text-[#B3B3B3] hover:text-white">
                   <Settings className="w-5 h-5" />
                 </button>
+                {user.isAdmin && (
+                  <button onClick={() => navigate({ page: 'admin' })} className="p-2 text-[#B3B3B3] hover:text-white">
+                    <Shield className="w-5 h-5" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -228,7 +239,10 @@ const Shell: React.FC<{ user: User; onLogout: () => void }> = ({ user, onLogout 
               />
             )}
             {route.page === 'genre' && <GenreView genre={route.name} onNavigate={navigate} />}
-            {route.page === 'settings' && <SettingsView onScanFinished={loadLibrary} />}
+            {route.page === 'settings' && (
+              <SettingsView user={user} onUserUpdated={onUserUpdated} onScanFinished={loadLibrary} />
+            )}
+            {route.page === 'admin' && user.isAdmin && <AdminView currentUser={user} />}
           </div>
 
           {/* Toast */}
@@ -291,6 +305,7 @@ export const App: React.FC = () => {
     <PlayerProvider>
       <Shell
         user={user}
+        onUserUpdated={setUser}
         onLogout={() => {
           setToken(null);
           setUser(null);

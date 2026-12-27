@@ -1,12 +1,23 @@
 package db
 
 type User struct {
-	ID           string `json:"id"`
-	Username     string `json:"username"`
-	DisplayName  string `json:"displayName"`
-	PasswordHash string `json:"-"`
-	IsAdmin      bool   `json:"isAdmin"`
-	CreatedAt    int64  `json:"createdAt"`
+	ID                 string `json:"id"`
+	Username           string `json:"username"`
+	DisplayName        string `json:"displayName"`
+	PasswordHash       string `json:"-"`
+	IsAdmin            bool   `json:"isAdmin"`
+	Role               string `json:"role"`
+	IsActive           bool   `json:"isActive"`
+	CanStream          bool   `json:"canStream"`
+	CanManagePlaylists bool   `json:"canManagePlaylists"`
+	CanDownload        bool   `json:"canDownload"`
+	TOTPEnabled        bool   `json:"totpEnabled"`
+	TOTPSecret         string `json:"-"`
+	TOTPPendingSecret  string `json:"-"`
+	TOTPRecoveryHashes string `json:"-"`
+	TokenVersion       int    `json:"-"`
+	LastLoginAt        int64  `json:"lastLoginAt"`
+	CreatedAt          int64  `json:"createdAt"`
 }
 
 type Artist struct {

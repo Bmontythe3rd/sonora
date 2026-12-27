@@ -18,12 +18,20 @@ var (
 	ErrExpiredToken = errors.New("token expired")
 )
 
+const (
+	PurposeAccess = "access"
+	Purpose2FA    = "2fa_challenge"
+)
+
 type Claims struct {
-	UserID   string `json:"sub"`
-	Username string `json:"usr"`
-	IsAdmin  bool   `json:"adm"`
-	Exp      int64  `json:"exp"`
-	Iat      int64  `json:"iat"`
+	UserID       string `json:"sub"`
+	Username     string `json:"usr"`
+	Role         string `json:"rol"`
+	IsAdmin      bool   `json:"adm"`
+	TokenVersion int    `json:"ver"`
+	Purpose      string `json:"pur"`
+	Exp          int64  `json:"exp"`
+	Iat          int64  `json:"iat"`
 }
 
 func HashPassword(password string) (string, error) {
@@ -35,16 +43,28 @@ func CheckPassword(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
-// SignToken creates a standard HS256 JWT without third-party dependencies.
-func SignToken(secret string, userID, username string, isAdmin bool, ttl time.Duration) (string, error) {
+// SignToken creates a standard HS256 JWT for API access.
+func SignToken(secret, userID, username, role string, isAdmin bool, tokenVersion int, ttl time.Duration) (string, error) {
+	return signWithPurpose(secret, userID, username, role, isAdmin, tokenVersion, PurposeAccess, ttl)
+}
+
+// Sign2FAChallenge creates a short-lived JWT used exclusively to complete TOTP verification.
+func Sign2FAChallenge(secret, userID, username, role string, isAdmin bool, tokenVersion int) (string, error) {
+	return signWithPurpose(secret, userID, username, role, isAdmin, tokenVersion, Purpose2FA, 5*time.Minute)
+}
+
+func signWithPurpose(secret, userID, username, role string, isAdmin bool, tokenVersion int, purpose string, ttl time.Duration) (string, error) {
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
 	now := time.Now()
 	claims := Claims{
-		UserID:   userID,
-		Username: username,
-		IsAdmin:  isAdmin,
-		Iat:      now.Unix(),
-		Exp:      now.Add(ttl).Unix(),
+		UserID:       userID,
+		Username:     username,
+		Role:         role,
+		IsAdmin:      isAdmin,
+		TokenVersion: tokenVersion,
+		Purpose:      purpose,
+		Iat:          now.Unix(),
+		Exp:          now.Add(ttl).Unix(),
 	}
 	payloadBytes, err := json.Marshal(claims)
 	if err != nil {
@@ -77,6 +97,9 @@ func ParseToken(secret, token string) (*Claims, error) {
 	}
 	if time.Now().Unix() > claims.Exp {
 		return nil, ErrExpiredToken
+	}
+	if claims.Purpose == "" {
+		claims.Purpose = PurposeAccess
 	}
 	return &claims, nil
 }

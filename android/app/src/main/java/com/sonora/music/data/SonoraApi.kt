@@ -51,6 +51,29 @@ class SonoraApi(private val session: SessionStore) {
                 }
                 val parsed = json.decodeFromString<AuthResponse>(body)
                 session.serverUrl = cleanBase
+                if (!parsed.requires2FA && parsed.token.isNotBlank()) {
+                    session.token = parsed.token
+                    session.username = parsed.user.displayName.ifBlank { parsed.user.username }
+                }
+                parsed
+            }
+        }
+
+    suspend fun verify2FA(baseUrl: String, challengeToken: String, code: String): AuthResponse =
+        withContext(Dispatchers.IO) {
+            val cleanBase = baseUrl.trim().trimEnd('/')
+            val payload = """{"challengeToken":${jsonString(challengeToken)},"code":${jsonString(code)}}"""
+            val req = Request.Builder()
+                .url("$cleanBase/api/auth/login/2fa")
+                .post(payload.toRequestBody(jsonMedia))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IOException("2FA verification failed (${resp.code}): $body")
+                }
+                val parsed = json.decodeFromString<AuthResponse>(body)
+                session.serverUrl = cleanBase
                 session.token = parsed.token
                 session.username = parsed.user.displayName.ifBlank { parsed.user.username }
                 parsed

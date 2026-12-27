@@ -1,8 +1,17 @@
+export type UserRole = 'admin' | 'curator' | 'listener';
+
 export interface User {
   id: string;
   username: string;
   displayName: string;
   isAdmin: boolean;
+  role: UserRole;
+  isActive: boolean;
+  canStream: boolean;
+  canManagePlaylists: boolean;
+  canDownload: boolean;
+  totpEnabled: boolean;
+  lastLoginAt: number;
   createdAt: number;
 }
 
@@ -128,4 +137,5 @@ export type Route =
   | { page: 'playlist'; id: string }
   | { page: 'likes' }
   | { page: 'genre'; name: string }
-  | { page: 'settings' };
+  | { page: 'settings' }
+  | { page: 'admin' };

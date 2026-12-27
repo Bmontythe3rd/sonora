@@ -18,7 +18,10 @@ import (
 
 type ctxKey string
 
-const claimsCtxKey ctxKey = "sonora_claims"
+const (
+	claimsCtxKey ctxKey = "sonora_claims"
+	userCtxKey   ctxKey = "sonora_user"
+)
 
 type Server struct {
 	cfg        *config.Config
@@ -58,10 +61,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/setup", s.handleSetup)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/auth/login/2fa", s.handleLogin2FA)
 	mux.HandleFunc("GET /api/art/{id}", s.handleArtwork)
 
-	// Authenticated endpoints
+	// Authenticated account & security endpoints
 	mux.Handle("GET /api/auth/me", s.requireAuth(http.HandlerFunc(s.handleMe)))
+	mux.Handle("POST /api/auth/password", s.requireAuth(http.HandlerFunc(s.handleChangePassword)))
+	mux.Handle("POST /api/auth/2fa/setup", s.requireAuth(http.HandlerFunc(s.handle2FASetup)))
+	mux.Handle("POST /api/auth/2fa/verify", s.requireAuth(http.HandlerFunc(s.handle2FAVerify)))
+	mux.Handle("POST /api/auth/2fa/disable", s.requireAuth(http.HandlerFunc(s.handle2FADisable)))
+
+	// Authenticated library & playback endpoints
 	mux.Handle("GET /api/home", s.requireAuth(http.HandlerFunc(s.handleHome)))
 	mux.Handle("GET /api/search", s.requireAuth(http.HandlerFunc(s.handleSearch)))
 	mux.Handle("GET /api/tracks", s.requireAuth(http.HandlerFunc(s.handleListTracks)))
@@ -85,11 +95,19 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/playlists/{id}/tracks", s.requireAuth(http.HandlerFunc(s.handleAddPlaylistTrack)))
 	mux.Handle("DELETE /api/playlists/{id}/tracks/{trackId}", s.requireAuth(http.HandlerFunc(s.handleRemovePlaylistTrack)))
 
-	// Admin & library management
+	// Library stats & scan read (any authenticated user can view stats in settings)
 	mux.Handle("GET /api/admin/scan", s.requireAuth(http.HandlerFunc(s.handleScanStatus)))
-	mux.Handle("POST /api/admin/scan", s.requireAuth(http.HandlerFunc(s.handleTriggerScan)))
-	mux.Handle("POST /api/admin/enrich", s.requireAuth(http.HandlerFunc(s.handleTriggerEnrich)))
 	mux.Handle("GET /api/admin/stats", s.requireAuth(http.HandlerFunc(s.handleStats)))
+
+	// Admin-only library controls & user access management
+	mux.Handle("POST /api/admin/scan", s.requireAdmin(http.HandlerFunc(s.handleTriggerScan)))
+	mux.Handle("POST /api/admin/enrich", s.requireAdmin(http.HandlerFunc(s.handleTriggerEnrich)))
+	mux.Handle("GET /api/admin/users", s.requireAdmin(http.HandlerFunc(s.handleListUsers)))
+	mux.Handle("POST /api/admin/users", s.requireAdmin(http.HandlerFunc(s.handleCreateUser)))
+	mux.Handle("PUT /api/admin/users/{id}", s.requireAdmin(http.HandlerFunc(s.handleUpdateUser)))
+	mux.Handle("DELETE /api/admin/users/{id}", s.requireAdmin(http.HandlerFunc(s.handleDeleteUser)))
+	mux.Handle("POST /api/admin/users/{id}/reset-2fa", s.requireAdmin(http.HandlerFunc(s.handleResetUser2FA)))
+	mux.Handle("POST /api/admin/users/{id}/revoke-sessions", s.requireAdmin(http.HandlerFunc(s.handleRevokeUserSessions)))
 
 	// Embedded React SPA
 	mux.Handle("/", s.spaHandler())
@@ -105,18 +123,48 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			return
 		}
 		claims, err := auth.ParseToken(s.cfg.JWTSecret, token)
-		if err != nil {
+		if err != nil || claims.Purpose != auth.PurposeAccess {
 			writeError(w, http.StatusUnauthorized, "invalid or expired token")
 			return
 		}
+		user, err := s.db.GetUserByID(claims.UserID)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "account not found")
+			return
+		}
+		if !user.IsActive {
+			writeError(w, http.StatusUnauthorized, "account is suspended")
+			return
+		}
+		if claims.TokenVersion > 0 && claims.TokenVersion != user.TokenVersion {
+			writeError(w, http.StatusUnauthorized, "session revoked, please sign in again")
+			return
+		}
 		ctx := context.WithValue(r.Context(), claimsCtxKey, claims)
+		ctx = context.WithValue(ctx, userCtxKey, user)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func (s *Server) requireAdmin(next http.Handler) http.Handler {
+	return s.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := userFrom(r)
+		if u == nil || !u.IsAdmin {
+			writeError(w, http.StatusForbidden, "admin access required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
 }
 
 func claimsFrom(r *http.Request) *auth.Claims {
 	c, _ := r.Context().Value(claimsCtxKey).(*auth.Claims)
 	return c
+}
+
+func userFrom(r *http.Request) *db.User {
+	u, _ := r.Context().Value(userCtxKey).(*db.User)
+	return u
 }
 
 func extractToken(r *http.Request) string {
@@ -171,7 +219,6 @@ func (s *Server) spaHandler() http.Handler {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
-		// Fallback to index.html for client-side React routes
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/"
 		fileServer.ServeHTTP(w, r2)

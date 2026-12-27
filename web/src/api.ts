@@ -78,11 +78,41 @@ export const api = {
       body: JSON.stringify({ username, displayName, password }),
     }),
   login: (username: string, password: string) =>
-    request<{ token: string; user: User }>('/api/auth/login', {
+    request<{
+      token?: string;
+      user?: User;
+      requires2FA?: boolean;
+      challengeToken?: string;
+      username?: string;
+    }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
+  login2FA: (challengeToken: string, code: string) =>
+    request<{ token: string; user: User }>('/api/auth/login/2fa', {
+      method: 'POST',
+      body: JSON.stringify({ challengeToken, code }),
+    }),
   me: () => request<User>('/api/auth/me'),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; token: string }>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  setup2FA: () =>
+    request<{ secret: string; otpauthUrl: string; qrDataUrl: string }>('/api/auth/2fa/setup', {
+      method: 'POST',
+    }),
+  verify2FA: (code: string) =>
+    request<{ enabled: boolean; recoveryCodes: string[]; user: User }>('/api/auth/2fa/verify', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  disable2FA: (password: string, code: string) =>
+    request<{ enabled: boolean; user: User }>('/api/auth/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
 
   home: () => request<HomeData>('/api/home'),
   search: (q: string) => request<SearchResults>(`/api/search?q=${encodeURIComponent(q)}`),
@@ -138,6 +168,49 @@ export const api = {
     request<{ stats: LibraryStats; scanStatus: ScanStatus; musicDir: string; enableEnrichment: boolean }>(
       '/api/admin/stats'
     ),
+
+  // Admin User Management & Access Control
+  adminUsers: () => request<{ users: User[] }>('/api/admin/users'),
+  adminCreateUser: (payload: {
+    username: string;
+    displayName: string;
+    password: string;
+    role: string;
+    isActive: boolean;
+    canStream: boolean;
+    canManagePlaylists: boolean;
+    canDownload: boolean;
+  }) =>
+    request<{ user: User }>('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminUpdateUser: (
+    id: string,
+    payload: {
+      displayName: string;
+      role: string;
+      isActive: boolean;
+      canStream: boolean;
+      canManagePlaylists: boolean;
+      canDownload: boolean;
+      newPassword?: string;
+    }
+  ) =>
+    request<{ user: User }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  adminDeleteUser: (id: string) =>
+    request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminResetUser2FA: (id: string) =>
+    request<{ ok: boolean; user: User }>(`/api/admin/users/${encodeURIComponent(id)}/reset-2fa`, {
+      method: 'POST',
+    }),
+  adminRevokeUserSessions: (id: string) =>
+    request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}/revoke-sessions`, {
+      method: 'POST',
+    }),
 };
 
 export function formatDuration(sec: number): string {

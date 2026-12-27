@@ -39,57 +39,36 @@ func (d *DB) UserCount() (int, error) {
 }
 
 func (d *DB) CreateUser(username, displayName, passwordHash string, isAdmin bool) (*User, error) {
-	u := &User{
-		ID:           NewID(),
-		Username:     strings.TrimSpace(username),
-		DisplayName:  strings.TrimSpace(displayName),
-		PasswordHash: passwordHash,
-		IsAdmin:      isAdmin,
-		CreatedAt:    NowUnix(),
-	}
-	if u.DisplayName == "" {
-		u.DisplayName = u.Username
-	}
-	adm := 0
+	role := "listener"
 	if isAdmin {
-		adm = 1
+		role = "admin"
 	}
-	_, err := d.Exec(
-		`INSERT INTO users (id, username, display_name, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		u.ID, u.Username, u.DisplayName, u.PasswordHash, adm, u.CreatedAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return u, nil
+	return d.CreateUserWithAccess(CreateUserParams{
+		Username:           username,
+		DisplayName:        displayName,
+		PasswordHash:       passwordHash,
+		Role:               role,
+		IsActive:           true,
+		CanStream:          true,
+		CanManagePlaylists: true,
+		CanDownload:        true,
+	})
 }
 
 func (d *DB) GetUserByUsername(username string) (*User, error) {
-	var u User
-	var adm int
-	err := d.QueryRow(
-		`SELECT id, username, display_name, password_hash, is_admin, created_at FROM users WHERE username = ? COLLATE NOCASE`,
+	row := d.QueryRow(
+		`SELECT `+userSelectCols+` FROM users WHERE username = ? COLLATE NOCASE`,
 		strings.TrimSpace(username),
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &adm, &u.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	u.IsAdmin = adm != 0
-	return &u, nil
+	)
+	return scanUser(row)
 }
 
 func (d *DB) GetUserByID(id string) (*User, error) {
-	var u User
-	var adm int
-	err := d.QueryRow(
-		`SELECT id, username, display_name, password_hash, is_admin, created_at FROM users WHERE id = ?`,
+	row := d.QueryRow(
+		`SELECT `+userSelectCols+` FROM users WHERE id = ?`,
 		id,
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &adm, &u.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	u.IsAdmin = adm != 0
-	return &u, nil
+	)
+	return scanUser(row)
 }
 
 // --- Scanner upserts ---

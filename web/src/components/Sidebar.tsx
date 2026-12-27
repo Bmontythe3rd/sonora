@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Heart, Home, Library, Plus, Search, Settings, Disc3 } from 'lucide-react';
+import { Heart, Home, Library, Plus, Search, Settings, Shield, Disc3 } from 'lucide-react';
 import type { Album, Artist, Playlist, Route } from '../types';
 import { Artwork, PlaylistMosaic } from './Artwork';
 
 interface SidebarProps {
   route: Route;
+  isAdmin: boolean;
   onNavigate: (r: Route) => void;
   playlists: Playlist[];
   albums: Album[];
@@ -15,6 +16,7 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({
   route,
+  isAdmin,
   onNavigate,
   playlists,
   albums,
@@ -62,8 +64,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <Settings className="w-5 h-5" />
-          Server & Quality
+          Account & Quality
         </button>
+
+        {isAdmin && (
+          <button
+            onClick={() => onNavigate({ page: 'admin' })}
+            className={`w-full flex items-center gap-4 px-3 py-2.5 rounded-md font-semibold text-sm transition-colors ${
+              route.page === 'admin' ? 'text-white bg-white/10' : 'text-[#B3B3B3] hover:text-white'
+            }`}
+          >
+            <Shield className="w-5 h-5" />
+            Admin & Users
+          </button>
+        )}
       </div>
 
       {/* Your Library Card */}

@@ -74,8 +74,9 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "failed to create user")
 		return
 	}
+	s.db.RecordLogin(user.ID)
 
-	token, err := auth.SignToken(s.cfg.JWTSecret, user.ID, user.Username, user.IsAdmin, tokenTTL)
+	token, err := auth.SignToken(s.cfg.JWTSecret, user.ID, user.Username, user.Role, user.IsAdmin, user.TokenVersion, tokenTTL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sign token")
 		return
@@ -100,7 +101,25 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
-	token, err := auth.SignToken(s.cfg.JWTSecret, user.ID, user.Username, user.IsAdmin, tokenTTL)
+	if !user.IsActive {
+		writeError(w, http.StatusForbidden, "this account has been suspended by an administrator")
+		return
+	}
+	if user.TOTPEnabled {
+		challenge, err := auth.Sign2FAChallenge(s.cfg.JWTSecret, user.ID, user.Username, user.Role, user.IsAdmin, user.TokenVersion)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to create 2fa challenge")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"requires2FA":    true,
+			"challengeToken": challenge,
+			"username":       user.Username,
+		})
+		return
+	}
+	s.db.RecordLogin(user.ID)
+	token, err := auth.SignToken(s.cfg.JWTSecret, user.ID, user.Username, user.Role, user.IsAdmin, user.TokenVersion, tokenTTL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sign token")
 		return
@@ -286,6 +305,11 @@ func (s *Server) handleListGenres(w http.ResponseWriter, r *http.Request) {
 // --- Streaming & Transcoding ---
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	if u != nil && !u.CanStream {
+		writeError(w, http.StatusForbidden, "streaming access is disabled for your account")
+		return
+	}
 	track, err := s.db.GetTrackByID(claimsFrom(r).UserID, r.PathValue("id"))
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "track not found")
@@ -299,6 +323,13 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	quality := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("quality")))
 	targetFmt := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
 	offsetSec, _ := strconv.ParseFloat(r.URL.Query().Get("offset"), 64)
+
+	// Enforce lossless/original access control: cap non-download users to 192k transcode
+	if u != nil && !u.CanDownload {
+		if quality == "" || quality == "original" || quality == "raw" || quality == "320" || quality == "256" {
+			quality = "192"
+		}
+	}
 
 	wantOriginal := quality == "" || quality == "original" || quality == "raw"
 	if wantOriginal && offsetSec <= 0 && media.CanDirectPlay(track.Format, track.Codec) {
@@ -368,6 +399,10 @@ func (s *Server) handleListPlaylists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
+	if u := userFrom(r); u != nil && !u.CanManagePlaylists {
+		writeError(w, http.StatusForbidden, "playlist editing is disabled for your account")
+		return
+	}
 	var req struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
@@ -401,6 +436,10 @@ func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
+	if u := userFrom(r); u != nil && !u.CanManagePlaylists {
+		writeError(w, http.StatusForbidden, "playlist editing is disabled for your account")
+		return
+	}
 	var req struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
@@ -417,6 +456,10 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
+	if u := userFrom(r); u != nil && !u.CanManagePlaylists {
+		writeError(w, http.StatusForbidden, "playlist editing is disabled for your account")
+		return
+	}
 	if err := s.db.DeletePlaylist(claimsFrom(r).UserID, r.PathValue("id")); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete playlist")
 		return
@@ -425,6 +468,10 @@ func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAddPlaylistTrack(w http.ResponseWriter, r *http.Request) {
+	if u := userFrom(r); u != nil && !u.CanManagePlaylists {
+		writeError(w, http.StatusForbidden, "playlist editing is disabled for your account")
+		return
+	}
 	var req struct {
 		TrackID string `json:"trackId"`
 	}
@@ -440,6 +487,10 @@ func (s *Server) handleAddPlaylistTrack(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleRemovePlaylistTrack(w http.ResponseWriter, r *http.Request) {
+	if u := userFrom(r); u != nil && !u.CanManagePlaylists {
+		writeError(w, http.StatusForbidden, "playlist editing is disabled for your account")
+		return
+	}
 	if err := s.db.RemoveTrackFromPlaylist(claimsFrom(r).UserID, r.PathValue("id"), r.PathValue("trackId")); err != nil {
 		writeError(w, http.StatusBadRequest, "failed to remove track")
 		return
