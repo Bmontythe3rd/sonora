@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS users (
 	totp_secret TEXT NOT NULL DEFAULT '',
 	totp_pending_secret TEXT NOT NULL DEFAULT '',
 	totp_recovery_hashes TEXT NOT NULL DEFAULT '',
+	totp_last_step INTEGER NOT NULL DEFAULT 0,
 	token_version INTEGER NOT NULL DEFAULT 1,
 	last_login_at INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL
@@ -201,6 +202,7 @@ CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_i
 		`ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN totp_pending_secret TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN totp_recovery_hashes TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1`,
 		`ALTER TABLE users ADD COLUMN last_login_at INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tracks ADD COLUMN source_id TEXT NOT NULL DEFAULT ''`,

@@ -546,10 +546,10 @@ export const AdminView: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 <input
                   type="password"
                   required={modalMode === 'create'}
-                  minLength={modalMode === 'create' ? 6 : undefined}
+                  minLength={modalMode === 'create' ? 8 : undefined}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={modalMode === 'create' ? 'At least 6 characters' : 'Optional new password'}
+                  placeholder={modalMode === 'create' ? 'At least 8 characters' : 'Optional new password'}
                   className="w-full bg-[#121212] border border-white/15 rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-[#1DB954]"
                 />
               </div>

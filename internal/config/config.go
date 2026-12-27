@@ -19,6 +19,9 @@ type Config struct {
 	FFmpegPath       string
 	FFprobePath      string
 	JWTSecret        string
+	EncryptionKey    string
+	CORSOrigins      string
+	TrustProxy       bool
 	EnableEnrichment bool
 	ScanIntervalMin  int
 	WatchMusicDir    bool
@@ -36,6 +39,9 @@ func Load() (*Config, error) {
 		FFmpegPath:       envStr("SONORA_FFMPEG_PATH", "ffmpeg"),
 		FFprobePath:      envStr("SONORA_FFPROBE_PATH", "ffprobe"),
 		JWTSecret:        envStr("SONORA_JWT_SECRET", ""),
+		EncryptionKey:    envStr("SONORA_ENCRYPTION_KEY", ""),
+		CORSOrigins:      envStr("SONORA_CORS_ORIGINS", ""),
+		TrustProxy:       envBool("SONORA_TRUST_PROXY", false),
 		EnableEnrichment: envBool("SONORA_ENABLE_ENRICHMENT", true),
 		ScanIntervalMin:  envInt("SONORA_SCAN_INTERVAL_MIN", 30),
 		WatchMusicDir:    envBool("SONORA_WATCH_MUSIC_DIR", true),
@@ -87,6 +93,21 @@ func Load() (*Config, error) {
 			}
 			cfg.JWTSecret = hex.EncodeToString(buf)
 			_ = os.WriteFile(secretPath, []byte(cfg.JWTSecret+"\n"), 0o600)
+		}
+	}
+
+	// Persist a separate random AES-256 encryption master key for TOTP secrets & NAS passwords
+	if cfg.EncryptionKey == "" {
+		encPath := filepath.Join(cfg.DataDir, ".enc_key")
+		if b, err := os.ReadFile(encPath); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
+			cfg.EncryptionKey = strings.TrimSpace(string(b))
+		} else {
+			buf := make([]byte, 32)
+			if _, err := rand.Read(buf); err != nil {
+				return nil, err
+			}
+			cfg.EncryptionKey = hex.EncodeToString(buf)
+			_ = os.WriteFile(encPath, []byte(cfg.EncryptionKey+"\n"), 0o600)
 		}
 	}
 

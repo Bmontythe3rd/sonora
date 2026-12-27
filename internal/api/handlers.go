@@ -39,6 +39,11 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, s.cfg.TrustProxy)
+	if !s.limiter.Allow("setup:"+ip, 10, 10*time.Minute) {
+		writeError(w, http.StatusTooManyRequests, "too many setup attempts, please wait")
+		return
+	}
 	count, err := s.db.UserCount()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "database error")
@@ -59,8 +64,12 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
-	if len(req.Username) < 2 || len(req.Password) < 6 {
-		writeError(w, http.StatusBadRequest, "username must be at least 2 chars and password at least 6 chars")
+	if len(req.Username) < 2 {
+		writeError(w, http.StatusBadRequest, "username must be at least 2 characters")
+		return
+	}
+	if err := auth.ValidatePasswordPolicy(req.Password); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -88,12 +97,19 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, s.cfg.TrustProxy)
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	normUser := strings.ToLower(strings.TrimSpace(req.Username))
+	if !s.limiter.Allow("login_ip:"+ip, maxLoginAttemptsPerWindow*2, loginRateWindow) ||
+		!s.limiter.Allow("login_user:"+ip+":"+normUser, maxLoginAttemptsPerWindow, loginRateWindow) {
+		writeError(w, http.StatusTooManyRequests, "too many login attempts, please try again later")
 		return
 	}
 	user, err := s.db.GetUserByUsername(req.Username)
@@ -531,10 +547,14 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to get stats")
 		return
 	}
+	musicDir := ""
+	if u := userFrom(r); u != nil && u.IsAdmin {
+		musicDir = s.cfg.MusicDir
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"stats":            stats,
 		"scanStatus":       s.scanner.Status(),
-		"musicDir":         s.cfg.MusicDir,
+		"musicDir":         musicDir,
 		"enableEnrichment": s.enricher.IsEnabled(),
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,6 +53,10 @@ func (s *Server) handleTestSource(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.EqualFold(req.Type, "smb") {
+		if req.Port != 0 && req.Port != 445 && req.Port != 139 {
+			writeError(w, http.StatusBadRequest, "SMB port must be 445 or 139")
+			return
+		}
 		count, err := storage.TestSMB(storage.SMBConfig{
 			Host:     req.Host,
 			Port:     req.Port,
@@ -62,7 +67,8 @@ func (s *Server) handleTestSource(w http.ResponseWriter, r *http.Request) {
 			Domain:   req.Domain,
 		})
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			log.Printf("[sources] SMB test failed for %s/%s: %v", req.Host, req.Share, err)
+			writeError(w, http.StatusBadRequest, "failed to connect to SMB share (check host, share name, credentials, and firewall)")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -105,6 +111,10 @@ func (s *Server) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "NAS host and share name are required")
 			return
 		}
+		if req.Port != 0 && req.Port != 445 && req.Port != 139 {
+			writeError(w, http.StatusBadRequest, "SMB port must be 445 or 139")
+			return
+		}
 	} else {
 		srcType = "local"
 		if strings.TrimSpace(req.LocalPath) == "" {
@@ -113,7 +123,7 @@ func (s *Server) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	pwEnc, err := auth.EncryptSecret(s.cfg.JWTSecret, req.Password)
+	pwEnc, err := auth.EncryptSecretWithPurpose(s.encryptionKey(), "nas", req.Password)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encrypt NAS credentials")
 		return
@@ -165,7 +175,7 @@ func (s *Server) handleUpdateSource(w http.ResponseWriter, r *http.Request) {
 	pwEnc := ""
 	if req.Password != "" {
 		var err error
-		pwEnc, err = auth.EncryptSecret(s.cfg.JWTSecret, req.Password)
+		pwEnc, err = auth.EncryptSecretWithPurpose(s.encryptionKey(), "nas", req.Password)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to encrypt password")
 			return
@@ -250,7 +260,7 @@ func (s *Server) streamSMBTrack(
 		writeError(w, http.StatusNotFound, "NAS music source no longer configured")
 		return
 	}
-	password, err := auth.DecryptSecret(s.cfg.JWTSecret, src.PasswordEnc)
+	password, err := auth.DecryptSecretWithFallback(s.encryptionKey(), s.cfg.JWTSecret, "nas", src.PasswordEnc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to decrypt NAS credentials")
 		return

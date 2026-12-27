@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
@@ -42,14 +43,17 @@ func BuildOTPAuthURI(issuer, account, secret string) string {
 
 // GenerateTOTPCode computes the 6-digit RFC 6238 TOTP code for a given time.
 func GenerateTOTPCode(secret string, at time.Time) (string, error) {
+	return generateTOTPForStep(secret, at.Unix()/totpPeriod)
+}
+
+func generateTOTPForStep(secret string, step int64) (string, error) {
 	clean := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(secret), " ", ""))
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(clean)
 	if err != nil {
 		return "", fmt.Errorf("invalid totp secret: %w", err)
 	}
-	counter := uint64(at.Unix() / totpPeriod)
 	var msg [8]byte
-	binary.BigEndian.PutUint64(msg[:], counter)
+	binary.BigEndian.PutUint64(msg[:], uint64(step))
 
 	mac := hmac.New(sha1.New, key)
 	mac.Write(msg[:])
@@ -65,35 +69,65 @@ func GenerateTOTPCode(secret string, at time.Time) (string, error) {
 	return fmt.Sprintf("%06d", otp), nil
 }
 
-// ValidateTOTPCode validates a user-supplied 6-digit TOTP code allowing +-1 time step (30s) clock skew.
+// ValidateTOTPCode validates a 6-digit TOTP code allowing +-1 time step (30s) clock skew.
 func ValidateTOTPCode(secret, code string, now time.Time) bool {
+	_, ok := ValidateTOTPCodeWithStep(secret, code, now, 0)
+	return ok
+}
+
+// ValidateTOTPCodeWithStep validates a TOTP code and enforces RFC 6238 §5.2 replay protection
+// by rejecting any time step <= lastAcceptedStep. Returns the matched step on success.
+func ValidateTOTPCodeWithStep(secret, code string, now time.Time, lastAcceptedStep int64) (int64, bool) {
 	cleaned := strings.ReplaceAll(strings.TrimSpace(code), " ", "")
 	cleaned = strings.ReplaceAll(cleaned, "-", "")
 	if len(cleaned) != totpDigits {
-		return false
+		return 0, false
 	}
-	for _, delta := range []int64{-totpPeriod, 0, totpPeriod} {
-		expected, err := GenerateTOTPCode(secret, now.Add(time.Duration(delta)*time.Second))
+	baseStep := now.Unix() / totpPeriod
+	for _, delta := range []int64{-1, 0, 1} {
+		step := baseStep + delta
+		if lastAcceptedStep > 0 && step <= lastAcceptedStep {
+			continue
+		}
+		expected, err := generateTOTPForStep(secret, step)
 		if err != nil {
 			continue
 		}
 		if subtle.ConstantTimeCompare([]byte(expected), []byte(cleaned)) == 1 {
-			return true
+			return step, true
 		}
 	}
-	return false
+	return 0, false
 }
 
-// GenerateRecoveryCodes generates n human-readable one-time backup codes (e.g. A1B2-C3D4).
+// GenerateRecoveryCodes generates n high-entropy 64-bit one-time backup codes (e.g. A1B2-C3D4-E5F6-7890).
 func GenerateRecoveryCodes(n int) ([]string, error) {
 	codes := make([]string, 0, n)
 	for i := 0; i < n; i++ {
-		b := make([]byte, 4)
+		b := make([]byte, 8)
 		if _, err := rand.Read(b); err != nil {
 			return nil, err
 		}
 		h := strings.ToUpper(hex.EncodeToString(b))
-		codes = append(codes, h[:4]+"-"+h[4:])
+		codes = append(codes, h[0:4]+"-"+h[4:8]+"-"+h[8:12]+"-"+h[12:16])
 	}
 	return codes, nil
+}
+
+// HashRecoveryCode computes a keyed HMAC-SHA256 digest of a high-entropy recovery code (fast & DoS-resistant).
+func HashRecoveryCode(key, code string) string {
+	normalized := strings.ToUpper(strings.TrimSpace(code))
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("sonora-recovery-v1:" + normalized))
+	return "hmac:" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// CheckRecoveryCode compares a user-entered recovery code against a stored digest (HMAC-SHA256 or legacy bcrypt).
+func CheckRecoveryCode(key, storedHash, code string) bool {
+	normalized := strings.ToUpper(strings.TrimSpace(code))
+	if strings.HasPrefix(storedHash, "hmac:") {
+		expected := HashRecoveryCode(key, normalized)
+		return hmac.Equal([]byte(storedHash), []byte(expected))
+	}
+	return CheckPassword(storedHash, normalized)
 }

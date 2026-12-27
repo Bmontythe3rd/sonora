@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { api, artworkUrl, streamUrl } from '../api';
+import { api, artworkUrl, ensureStreamToken, streamUrl } from '../api';
 import type { RepeatMode, StreamFormat, StreamQuality, Track } from '../types';
 
 interface PlayerContextValue {
@@ -99,14 +99,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       scrobbledTrackIdRef.current = null;
       setDuration(track.duration || 0);
       setCurrentTime(offset);
-      audio.src = streamUrl(track.id, quality, streamFormat, offset);
-      audio.load();
-      if (autoPlay) {
-        audio
-          .play()
-          .then(() => setIsPlaying(true))
-          .catch(() => setIsPlaying(false));
-      }
+      ensureStreamToken()
+        .then((st) => {
+          if (audioRef.current !== audio) return;
+          audio.src = streamUrl(track.id, quality, streamFormat, offset, st);
+          audio.load();
+          if (autoPlay) {
+            audio
+              .play()
+              .then(() => setIsPlaying(true))
+              .catch(() => setIsPlaying(false));
+          }
+        })
+        .catch(() => setIsPlaying(false));
     },
     [quality, streamFormat]
   );

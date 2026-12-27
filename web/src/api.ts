@@ -16,16 +16,33 @@ import type {
 
 const TOKEN_KEY = 'sonora_token';
 
+let cachedStreamToken: { token: string; expiresAtMs: number } | null = null;
+
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
 
 export function setToken(token: string | null) {
+  cachedStreamToken = null;
   if (token) {
     localStorage.setItem(TOKEN_KEY, token);
   } else {
     localStorage.removeItem(TOKEN_KEY);
   }
+}
+
+export async function ensureStreamToken(): Promise<string> {
+  if (cachedStreamToken && Date.now() < cachedStreamToken.expiresAtMs - 120_000) {
+    return cachedStreamToken.token;
+  }
+  const resp = await request<{ streamToken: string; expiresIn: number }>('/api/auth/stream-token', {
+    method: 'POST',
+  });
+  cachedStreamToken = {
+    token: resp.streamToken,
+    expiresAtMs: Date.now() + (resp.expiresIn || 900) * 1000,
+  };
+  return resp.streamToken;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -60,11 +77,11 @@ export function streamUrl(
   trackId: string,
   quality: StreamQuality,
   format: StreamFormat,
-  offsetSec = 0
+  offsetSec = 0,
+  streamToken = ''
 ): string {
   const params = new URLSearchParams();
-  const token = getToken();
-  if (token) params.set('token', token);
+  if (streamToken) params.set('st', streamToken);
   params.set('quality', quality);
   if (quality !== 'original') params.set('format', format);
   if (offsetSec > 0.5) params.set('offset', offsetSec.toFixed(1));

@@ -15,6 +15,7 @@ type User struct {
 	TOTPSecret         string `json:"-"`
 	TOTPPendingSecret  string `json:"-"`
 	TOTPRecoveryHashes string `json:"-"`
+	TOTPLastStep       int64  `json:"-"`
 	TokenVersion       int    `json:"-"`
 	LastLoginAt        int64  `json:"lastLoginAt"`
 	CreatedAt          int64  `json:"createdAt"`

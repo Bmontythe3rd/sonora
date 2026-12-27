@@ -31,6 +31,7 @@ type Server struct {
 	scanner    *scanner.Scanner
 	transcoder *media.Transcoder
 	webFS      fs.FS
+	limiter    *rateLimiter
 }
 
 func NewServer(
@@ -50,7 +51,15 @@ func NewServer(
 		scanner:    sc,
 		transcoder: tc,
 		webFS:      webFS,
+		limiter:    newRateLimiter(),
 	}
+}
+
+func (s *Server) encryptionKey() string {
+	if s.cfg.EncryptionKey != "" {
+		return s.cfg.EncryptionKey
+	}
+	return s.cfg.JWTSecret
 }
 
 func (s *Server) Handler() http.Handler {
@@ -64,8 +73,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login/2fa", s.handleLogin2FA)
 	mux.HandleFunc("GET /api/art/{id}", s.handleArtwork)
 
-	// Authenticated account & security endpoints
+	// Authenticated account & security endpoints (Bearer header only)
 	mux.Handle("GET /api/auth/me", s.requireAuth(http.HandlerFunc(s.handleMe)))
+	mux.Handle("POST /api/auth/stream-token", s.requireAuth(http.HandlerFunc(s.handleIssueStreamToken)))
 	mux.Handle("POST /api/auth/password", s.requireAuth(http.HandlerFunc(s.handleChangePassword)))
 	mux.Handle("POST /api/auth/2fa/setup", s.requireAuth(http.HandlerFunc(s.handle2FASetup)))
 	mux.Handle("POST /api/auth/2fa/verify", s.requireAuth(http.HandlerFunc(s.handle2FAVerify)))
@@ -84,7 +94,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/artists", s.requireAuth(http.HandlerFunc(s.handleListArtists)))
 	mux.Handle("GET /api/artists/{id}", s.requireAuth(http.HandlerFunc(s.handleGetArtist)))
 	mux.Handle("GET /api/genres", s.requireAuth(http.HandlerFunc(s.handleListGenres)))
-	mux.Handle("GET /api/stream/{id}", s.requireAuth(http.HandlerFunc(s.handleStream)))
+
+	// Audio stream endpoint accepts Authorization: Bearer OR short-lived stream-only ?st= token
+	mux.Handle("GET /api/stream/{id}", s.requireStreamAuth(http.HandlerFunc(s.handleStream)))
 
 	// Playlists
 	mux.Handle("GET /api/playlists", s.requireAuth(http.HandlerFunc(s.handleListPlaylists)))
@@ -95,7 +107,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/playlists/{id}/tracks", s.requireAuth(http.HandlerFunc(s.handleAddPlaylistTrack)))
 	mux.Handle("DELETE /api/playlists/{id}/tracks/{trackId}", s.requireAuth(http.HandlerFunc(s.handleRemovePlaylistTrack)))
 
-	// Library stats & scan read (any authenticated user can view stats in settings)
+	// Library stats & scan read
 	mux.Handle("GET /api/admin/scan", s.requireAuth(http.HandlerFunc(s.handleScanStatus)))
 	mux.Handle("GET /api/admin/stats", s.requireAuth(http.HandlerFunc(s.handleStats)))
 
@@ -120,12 +132,13 @@ func (s *Server) Handler() http.Handler {
 	// Embedded React SPA
 	mux.Handle("/", s.spaHandler())
 
-	return corsMiddleware(mux)
+	return s.securityHeadersMiddleware(s.corsMiddleware(mux))
 }
 
+// requireAuth strictly accepts Authorization: Bearer access tokens (never URL query strings).
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := extractToken(r)
+		token := extractBearerToken(r)
 		if token == "" {
 			writeError(w, http.StatusUnauthorized, "authentication required")
 			return
@@ -135,23 +148,53 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "invalid or expired token")
 			return
 		}
-		user, err := s.db.GetUserByID(claims.UserID)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "account not found")
-			return
-		}
-		if !user.IsActive {
-			writeError(w, http.StatusUnauthorized, "account is suspended")
-			return
-		}
-		if claims.TokenVersion > 0 && claims.TokenVersion != user.TokenVersion {
-			writeError(w, http.StatusUnauthorized, "session revoked, please sign in again")
-			return
-		}
-		ctx := context.WithValue(r.Context(), claimsCtxKey, claims)
-		ctx = context.WithValue(ctx, userCtxKey, user)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		s.attachActiveUser(w, r, claims, next)
 	})
+}
+
+// requireStreamAuth authenticates GET /api/stream/{id} via Authorization: Bearer access token
+// OR a short-lived stream-scoped ?st= token (rejecting full access tokens in URL query strings).
+func (s *Server) requireStreamAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if bearer := extractBearerToken(r); bearer != "" {
+			claims, err := auth.ParseToken(s.cfg.JWTSecret, bearer)
+			if err != nil || (claims.Purpose != auth.PurposeAccess && claims.Purpose != auth.PurposeStream) {
+				writeError(w, http.StatusUnauthorized, "invalid or expired token")
+				return
+			}
+			s.attachActiveUser(w, r, claims, next)
+			return
+		}
+		if st := strings.TrimSpace(r.URL.Query().Get("st")); st != "" {
+			claims, err := auth.ParseToken(s.cfg.JWTSecret, st)
+			if err != nil || claims.Purpose != auth.PurposeStream {
+				writeError(w, http.StatusUnauthorized, "invalid or expired stream token")
+				return
+			}
+			s.attachActiveUser(w, r, claims, next)
+			return
+		}
+		writeError(w, http.StatusUnauthorized, "authentication required")
+	})
+}
+
+func (s *Server) attachActiveUser(w http.ResponseWriter, r *http.Request, claims *auth.Claims, next http.Handler) {
+	user, err := s.db.GetUserByID(claims.UserID)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "account not found")
+		return
+	}
+	if !user.IsActive {
+		writeError(w, http.StatusUnauthorized, "account is suspended")
+		return
+	}
+	if claims.TokenVersion > 0 && claims.TokenVersion != user.TokenVersion {
+		writeError(w, http.StatusUnauthorized, "session revoked, please sign in again")
+		return
+	}
+	ctx := context.WithValue(r.Context(), claimsCtxKey, claims)
+	ctx = context.WithValue(ctx, userCtxKey, user)
+	next.ServeHTTP(w, r.WithContext(ctx))
 }
 
 func (s *Server) requireAdmin(next http.Handler) http.Handler {
@@ -175,23 +218,47 @@ func userFrom(r *http.Request) *db.User {
 	return u
 }
 
-func extractToken(r *http.Request) string {
+func extractBearerToken(r *http.Request) string {
 	h := r.Header.Get("Authorization")
 	if strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
 	}
-	if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
-		return q
-	}
 	return ""
 }
 
-func corsMiddleware(next http.Handler) http.Handler {
+func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, X-Sonora-Transcoded")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Content-Security-Policy",
+			"default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) corsMiddleware(next http.Handler) http.Handler {
+	allowed := map[string]bool{}
+	for _, o := range strings.Split(s.cfg.CORSOrigins, ",") {
+		trimmed := strings.TrimSpace(o)
+		if trimmed != "" {
+			allowed[trimmed] = true
+		}
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" && (allowed[origin] || allowed["*"]) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, X-Sonora-Transcoded")
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

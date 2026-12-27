@@ -9,12 +9,13 @@ RUN npm run build
 # Stage 2: Build single static Go binary with embedded Web UI
 FROM golang:1.24-alpine AS go-builder
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
+RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY web/embed.go ./web/embed.go
 COPY --from=web-builder /src/web/dist ./web/dist
-RUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/sonora ./cmd/sonora
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/sonora ./cmd/sonora
 
 # Stage 3: Minimal production runtime with FFmpeg
 FROM alpine:3.21

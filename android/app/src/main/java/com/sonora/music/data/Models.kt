@@ -3,6 +3,18 @@ package com.sonora.music.data
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class LoginRequest(
+    val username: String,
+    val password: String
+)
+
+@Serializable
+data class Verify2FARequest(
+    val challengeToken: String,
+    val code: String
+)
+
+@Serializable
 data class UserDto(
     val id: String = "",
     val username: String = "",

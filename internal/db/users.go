@@ -10,7 +10,7 @@ import (
 const userSelectCols = `
 	id, username, display_name, password_hash, is_admin, role,
 	is_active, can_stream, can_manage_playlists, can_download,
-	totp_enabled, totp_secret, totp_pending_secret, totp_recovery_hashes,
+	totp_enabled, totp_secret, totp_pending_secret, totp_recovery_hashes, totp_last_step,
 	token_version, last_login_at, created_at
 `
 
@@ -20,7 +20,7 @@ func scanUser(scanner interface{ Scan(dest ...any) error }) (*User, error) {
 	err := scanner.Scan(
 		&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &isAdm, &u.Role,
 		&isAct, &canStr, &canPl, &canDl,
-		&totpEn, &u.TOTPSecret, &u.TOTPPendingSecret, &u.TOTPRecoveryHashes,
+		&totpEn, &u.TOTPSecret, &u.TOTPPendingSecret, &u.TOTPRecoveryHashes, &u.TOTPLastStep,
 		&u.TokenVersion, &u.LastLoginAt, &u.CreatedAt,
 	)
 	if err != nil {
@@ -251,28 +251,32 @@ func (d *DB) SavePendingTOTPSecret(userID, secret string) error {
 	return err
 }
 
-func (d *DB) EnableTOTP(userID, secret string, recoveryHashes []string) error {
+func (d *DB) EnableTOTP(userID, encryptedSecret string, recoveryHashes []string, lastStep int64) error {
 	raw, err := json.Marshal(recoveryHashes)
 	if err != nil {
 		return err
 	}
 	_, err = d.Exec(
-		`UPDATE users SET totp_enabled = 1, totp_secret = ?, totp_pending_secret = '', totp_recovery_hashes = ? WHERE id = ?`,
-		secret, string(raw), userID,
+		`UPDATE users SET totp_enabled = 1, totp_secret = ?, totp_pending_secret = '', totp_recovery_hashes = ?, totp_last_step = ? WHERE id = ?`,
+		encryptedSecret, string(raw), lastStep, userID,
 	)
 	return err
+}
+
+func (d *DB) UpdateTOTPLastStep(userID string, step int64) {
+	_, _ = d.Exec(`UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?`, step, userID, step)
 }
 
 func (d *DB) DisableTOTP(userID string, bumpSessions bool) error {
 	if bumpSessions {
 		_, err := d.Exec(
-			`UPDATE users SET totp_enabled = 0, totp_secret = '', totp_pending_secret = '', totp_recovery_hashes = '', token_version = token_version + 1 WHERE id = ?`,
+			`UPDATE users SET totp_enabled = 0, totp_secret = '', totp_pending_secret = '', totp_recovery_hashes = '', totp_last_step = 0, token_version = token_version + 1 WHERE id = ?`,
 			userID,
 		)
 		return err
 	}
 	_, err := d.Exec(
-		`UPDATE users SET totp_enabled = 0, totp_secret = '', totp_pending_secret = '', totp_recovery_hashes = '' WHERE id = ?`,
+		`UPDATE users SET totp_enabled = 0, totp_secret = '', totp_pending_secret = '', totp_recovery_hashes = '', totp_last_step = 0 WHERE id = ?`,
 		userID,
 	)
 	return err

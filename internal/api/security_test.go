@@ -28,6 +28,7 @@ func TestUserManagementRBACAndTOTP2FA(t *testing.T) {
 		FFmpegPath:       "ffmpeg",
 		FFprobePath:      "ffprobe",
 		JWTSecret:        "test-security-secret-0123456789abcdef",
+		EncryptionKey:    "test-encryption-key-fedcba9876543210",
 		EnableEnrichment: false,
 		MaxTranscodeJobs: 2,
 	}
@@ -68,7 +69,22 @@ func TestUserManagementRBACAndTOTP2FA(t *testing.T) {
 		return resp
 	}
 
-	// 1. Setup initial admin
+	// 1. Verify security headers & password policy (< 8 chars rejected)
+	shortResp := doJSON("POST", "/api/auth/setup", "", map[string]any{
+		"username": "admin", "password": "short",
+	})
+	if shortResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for short password, got %d", shortResp.StatusCode)
+	}
+	if shortResp.Header.Get("X-Frame-Options") != "DENY" || shortResp.Header.Get("Content-Security-Policy") == "" {
+		t.Fatal("missing required HTTP security headers")
+	}
+	if shortResp.Header.Get("Access-Control-Allow-Origin") == "*" {
+		t.Fatal("wildcard CORS header must not be emitted by default")
+	}
+	shortResp.Body.Close()
+
+	// Setup initial admin
 	resp := doJSON("POST", "/api/auth/setup", "", map[string]any{
 		"username":    "admin",
 		"displayName": "Bryan",
@@ -168,6 +184,42 @@ func TestUserManagementRBACAndTOTP2FA(t *testing.T) {
 		t.Fatalf("expected enabled=true and 8 recovery codes, got %v / %d", verifyResp.Enabled, len(verifyResp.RecoveryCodes))
 	}
 
+	// Verify TOTP secret is encrypted at rest (v1:...) and NOT stored as plaintext Base32
+	dbAlice, err := database.GetUserByID(created.User.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dbAlice.TOTPSecret == totpSetup.Secret || len(dbAlice.TOTPSecret) < 10 {
+		t.Fatalf("TOTP secret must be encrypted at rest in SQLite")
+	}
+
+	// Verify stream-only token cannot access normal API routes
+	stResp := doJSON("POST", "/api/auth/stream-token", aliceAuth.Token, nil)
+	var stObj struct {
+		StreamToken string `json:"streamToken"`
+	}
+	_ = json.NewDecoder(stResp.Body).Decode(&stObj)
+	stResp.Body.Close()
+	if stObj.StreamToken == "" {
+		t.Fatal("expected streamToken")
+	}
+	meWithStream := doJSON("GET", "/api/auth/me", stObj.StreamToken, nil)
+	meWithStream.Body.Close()
+	if meWithStream.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("stream token must be rejected on /api/auth/me, got %d", meWithStream.StatusCode)
+	}
+
+	// Verify non-admin does NOT see musicDir in /api/admin/stats
+	statsResp := doJSON("GET", "/api/admin/stats", aliceAuth.Token, nil)
+	var statsObj struct {
+		MusicDir string `json:"musicDir"`
+	}
+	_ = json.NewDecoder(statsResp.Body).Decode(&statsObj)
+	statsResp.Body.Close()
+	if statsObj.MusicDir != "" {
+		t.Fatalf("non-admin must not receive internal musicDir, got %q", statsObj.MusicDir)
+	}
+
 	// 6. Alice logs in again -> must receive requires2FA challenge instead of access token
 	resp = doJSON("POST", "/api/auth/login", "", map[string]any{
 		"username": "alice",
@@ -182,6 +234,16 @@ func TestUserManagementRBACAndTOTP2FA(t *testing.T) {
 	resp.Body.Close()
 	if !challengeResp.Requires2FA || challengeResp.ChallengeToken == "" || challengeResp.Token != "" {
 		t.Fatalf("expected 2FA challenge without access token, got %+v", challengeResp)
+	}
+
+	// Verify TOTP replay protection: reusing the exact same code used during enrollment in the same 30s window must fail!
+	replayResp := doJSON("POST", "/api/auth/login/2fa", "", map[string]any{
+		"challengeToken": challengeResp.ChallengeToken,
+		"code":           code,
+	})
+	replayResp.Body.Close()
+	if replayResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("replayed TOTP code in same 30s step should fail with 401, got %d", replayResp.StatusCode)
 	}
 
 	// Challenge token must NOT work on regular endpoints
@@ -208,14 +270,37 @@ func TestUserManagementRBACAndTOTP2FA(t *testing.T) {
 		t.Fatal("expected access token after 2fa login")
 	}
 
-	// Reusing the same recovery code must fail
+	// Reusing the burned challenge token must be rejected (429)
 	resp = doJSON("POST", "/api/auth/login/2fa", "", map[string]any{
 		"challengeToken": challengeResp.ChallengeToken,
-		"code":           verifyResp.RecoveryCodes[0],
+		"code":           verifyResp.RecoveryCodes[1],
 	})
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("reused recovery code should fail with 401, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("burned 2FA challenge should be rejected with 429, got %d", resp.StatusCode)
+	}
+
+	// Verify 2FA brute-force lockout: 5 bad attempts burn a fresh challenge
+	resp = doJSON("POST", "/api/auth/login", "", map[string]any{
+		"username": "alice", "password": "alicepass123",
+	})
+	var bfChallenge struct {
+		ChallengeToken string `json:"challengeToken"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&bfChallenge)
+	resp.Body.Close()
+	for i := 0; i < 5; i++ {
+		r := doJSON("POST", "/api/auth/login/2fa", "", map[string]any{
+			"challengeToken": bfChallenge.ChallengeToken, "code": "000000",
+		})
+		r.Body.Close()
+	}
+	locked := doJSON("POST", "/api/auth/login/2fa", "", map[string]any{
+		"challengeToken": bfChallenge.ChallengeToken, "code": verifyResp.RecoveryCodes[1],
+	})
+	locked.Body.Close()
+	if locked.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 after 5 failed 2FA attempts, got %d", locked.StatusCode)
 	}
 
 	// 7. Admin suspends Alice -> existing JWT must be rejected immediately (401)

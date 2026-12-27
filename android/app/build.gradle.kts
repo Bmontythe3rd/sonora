@@ -17,11 +17,22 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("SONORA_KEYSTORE_PATH")
+        if (!ksPath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("SONORA_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("SONORA_KEY_ALIAS") ?: "sonora"
+                keyPassword = System.getenv("SONORA_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with debug keystore by default for easy sideloading without Play Store
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -62,6 +73,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.0")
     implementation("androidx.media3:media3-session:1.5.0")
     implementation("androidx.media3:media3-common:1.5.0")
+    implementation("androidx.media3:media3-datasource:1.5.0")
+
+    // Encrypted Keystore-backed token storage (OWASP MASVS-STORAGE-1)
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     // Networking, JSON, Async Image Loading
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

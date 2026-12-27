@@ -242,8 +242,29 @@ func (s *Scanner) scanLocalDirectory(ctx context.Context, sourceID, rootDir stri
 	}
 }
 
+func safeJoinUnder(baseDir, relSlashPath string) (string, error) {
+	cleanBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", err
+	}
+	cleanedRel := filepath.Clean(filepath.FromSlash(strings.TrimLeft(relSlashPath, `/\`)))
+	if cleanedRel == "." || cleanedRel == ".." || strings.HasPrefix(cleanedRel, ".."+string(os.PathSeparator)) || filepath.IsAbs(cleanedRel) {
+		return "", fmt.Errorf("unsafe relative path %q", relSlashPath)
+	}
+	full := filepath.Join(cleanBase, cleanedRel)
+	relCheck, err := filepath.Rel(cleanBase, full)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("path escapes mirror root: %q", relSlashPath)
+	}
+	return full, nil
+}
+
 func (s *Scanner) scanSMBSource(ctx context.Context, src db.MusicSource, full bool) error {
-	password, err := auth.DecryptSecret(s.cfg.JWTSecret, src.PasswordEnc)
+	encKey := s.cfg.EncryptionKey
+	if encKey == "" {
+		encKey = s.cfg.JWTSecret
+	}
+	password, err := auth.DecryptSecretWithFallback(encKey, s.cfg.JWTSecret, "nas", src.PasswordEnc)
 	if err != nil {
 		return fmt.Errorf("decrypt credentials: %w", err)
 	}
@@ -289,8 +310,19 @@ func (s *Scanner) scanSMBSource(ctx context.Context, src db.MusicSource, full bo
 		mtime := entry.ModTime.Unix()
 		var storedPath string
 		if mirrorMode {
-			storedPath = filepath.Join(mirrorRoot, filepath.FromSlash(entry.RelPath))
+			safePath, err := safeJoinUnder(mirrorRoot, entry.RelPath)
+			if err != nil {
+				log.Printf("[scanner] skip unsafe SMB path %q: %v", entry.RelPath, err)
+				s.recordError()
+				return nil
+			}
+			storedPath = safePath
 		} else {
+			if strings.Contains(entry.RelPath, "..") {
+				log.Printf("[scanner] skip unsafe SMB path %q", entry.RelPath)
+				s.recordError()
+				return nil
+			}
 			storedPath = fmt.Sprintf("smb://%s/%s", src.ID, entry.RelPath)
 		}
 		seen[storedPath] = true

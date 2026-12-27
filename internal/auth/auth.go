@@ -2,8 +2,10 @@ package auth
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,9 +23,20 @@ var (
 const (
 	PurposeAccess = "access"
 	Purpose2FA    = "2fa_challenge"
+	PurposeStream = "stream"
+
+	MinPasswordLength = 8
+	MaxPasswordBytes  = 72
+	bcryptCost        = 12
 )
 
+type jwtHeader struct {
+	Alg string `json:"alg"`
+	Typ string `json:"typ"`
+}
+
 type Claims struct {
+	JTI          string `json:"jti,omitempty"`
 	UserID       string `json:"sub"`
 	Username     string `json:"usr"`
 	Role         string `json:"rol"`
@@ -34,8 +47,19 @@ type Claims struct {
 	Iat          int64  `json:"iat"`
 }
 
+// ValidatePasswordPolicy enforces NIST SP 800-63B minimum length and bcrypt byte bounds.
+func ValidatePasswordPolicy(password string) error {
+	if len(password) < MinPasswordLength {
+		return fmt.Errorf("password must be at least %d characters", MinPasswordLength)
+	}
+	if len([]byte(password)) > MaxPasswordBytes {
+		return fmt.Errorf("password must be at most %d bytes", MaxPasswordBytes)
+	}
+	return nil
+}
+
 func HashPassword(password string) (string, error) {
-	b, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	b, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	return string(b), err
 }
 
@@ -43,20 +67,28 @@ func CheckPassword(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
-// SignToken creates a standard HS256 JWT for API access.
+// SignToken creates an HS256 JWT for API access.
 func SignToken(secret, userID, username, role string, isAdmin bool, tokenVersion int, ttl time.Duration) (string, error) {
 	return signWithPurpose(secret, userID, username, role, isAdmin, tokenVersion, PurposeAccess, ttl)
 }
 
-// Sign2FAChallenge creates a short-lived JWT used exclusively to complete TOTP verification.
+// Sign2FAChallenge creates a short-lived, unique-JTI JWT used exclusively to complete TOTP verification.
 func Sign2FAChallenge(secret, userID, username, role string, isAdmin bool, tokenVersion int) (string, error) {
 	return signWithPurpose(secret, userID, username, role, isAdmin, tokenVersion, Purpose2FA, 5*time.Minute)
 }
 
+// SignStreamToken creates a short-lived (15 min) media-only JWT restricted strictly to GET /api/stream/{id}.
+func SignStreamToken(secret, userID, username, role string, isAdmin bool, tokenVersion int) (string, error) {
+	return signWithPurpose(secret, userID, username, role, isAdmin, tokenVersion, PurposeStream, 15*time.Minute)
+}
+
 func signWithPurpose(secret, userID, username, role string, isAdmin bool, tokenVersion int, purpose string, ttl time.Duration) (string, error) {
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	jtiBytes := make([]byte, 12)
+	_, _ = rand.Read(jtiBytes)
 	now := time.Now()
 	claims := Claims{
+		JTI:          hex.EncodeToString(jtiBytes),
 		UserID:       userID,
 		Username:     username,
 		Role:         role,
@@ -76,12 +108,22 @@ func signWithPurpose(secret, userID, username, role string, isAdmin bool, tokenV
 	return signingInput + "." + sig, nil
 }
 
-// ParseToken validates an HS256 JWT and returns its claims.
+// ParseToken strictly validates header alg=HS256, HMAC signature, expiration, and claims.
 func ParseToken(secret, token string) (*Claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return nil, ErrInvalidToken
 	}
+
+	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return nil, ErrInvalidToken
+	}
+	var hdr jwtHeader
+	if err := json.Unmarshal(headerBytes, &hdr); err != nil || hdr.Alg != "HS256" || (hdr.Typ != "" && hdr.Typ != "JWT") {
+		return nil, ErrInvalidToken
+	}
+
 	signingInput := parts[0] + "." + parts[1]
 	expectedSig := computeHMAC(secret, signingInput)
 	if !hmac.Equal([]byte(expectedSig), []byte(parts[2])) {
@@ -99,7 +141,7 @@ func ParseToken(secret, token string) (*Claims, error) {
 		return nil, ErrExpiredToken
 	}
 	if claims.Purpose == "" {
-		claims.Purpose = PurposeAccess
+		return nil, ErrInvalidToken
 	}
 	return &claims, nil
 }

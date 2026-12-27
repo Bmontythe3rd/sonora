@@ -151,8 +151,34 @@ func TestEndToEndSetupScanStreamTranscode(t *testing.T) {
 		}
 	}
 
-	// Direct play FLAC
-	streamResp, err := http.Get(ts.URL + "/api/stream/" + flacID + "?token=" + authResp.Token)
+	// Issue short-lived stream-only token
+	stReq, _ := http.NewRequest("POST", ts.URL+"/api/auth/stream-token", nil)
+	stReq.Header.Set("Authorization", "Bearer "+authResp.Token)
+	stResp, err := http.DefaultClient.Do(stReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stBody struct {
+		StreamToken string `json:"streamToken"`
+	}
+	_ = json.NewDecoder(stResp.Body).Decode(&stBody)
+	stResp.Body.Close()
+	if stBody.StreamToken == "" {
+		t.Fatal("empty streamToken")
+	}
+
+	// Verify full access JWT in query string is rejected (no full-privilege token in URLs)
+	badResp, err := http.Get(ts.URL + "/api/stream/" + flacID + "?st=" + authResp.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for full JWT in stream query param, got %d", badResp.StatusCode)
+	}
+
+	// Direct play FLAC using short-lived stream token
+	streamResp, err := http.Get(ts.URL + "/api/stream/" + flacID + "?st=" + stBody.StreamToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +187,10 @@ func TestEndToEndSetupScanStreamTranscode(t *testing.T) {
 	}
 	streamResp.Body.Close()
 
-	// Auto-transcode AIFF -> MP3
-	trResp, err := http.Get(ts.URL + "/api/stream/" + aiffID + "?token=" + authResp.Token + "&quality=192")
+	// Auto-transcode AIFF -> MP3 using Bearer header (as Android ExoPlayer does)
+	trReq, _ := http.NewRequest("GET", ts.URL+"/api/stream/"+aiffID+"?quality=192", nil)
+	trReq.Header.Set("Authorization", "Bearer "+authResp.Token)
+	trResp, err := http.DefaultClient.Do(trReq)
 	if err != nil {
 		t.Fatal(err)
 	}

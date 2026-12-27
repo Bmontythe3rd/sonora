@@ -10,9 +10,51 @@ import (
 	"github.com/sonora-music/sonora/internal/db"
 )
 
+const (
+	maxLoginAttemptsPerWindow = 10
+	loginRateWindow           = 10 * time.Minute
+	max2FAChallengeFailures   = 5
+)
+
+func (s *Server) decryptTOTPSecret(stored string) string {
+	if stored == "" {
+		return ""
+	}
+	if plain, err := auth.DecryptSecretWithFallback(s.encryptionKey(), s.cfg.JWTSecret, "totp", stored); err == nil {
+		return plain
+	}
+	// Backwards compatibility for pre-hardening plaintext Base32 secrets
+	return stored
+}
+
+// --- Short-lived Stream-Only Token Issuance ---
+
+func (s *Server) handleIssueStreamToken(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	if !u.CanStream {
+		writeError(w, http.StatusForbidden, "streaming access is disabled for your account")
+		return
+	}
+	st, err := auth.SignStreamToken(s.cfg.JWTSecret, u.ID, u.Username, u.Role, u.IsAdmin, u.TokenVersion)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue stream token")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"streamToken": st,
+		"expiresIn":   900,
+	})
+}
+
 // --- 2FA Login Completion & Self-Service Account Security ---
 
 func (s *Server) handleLogin2FA(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, s.cfg.TrustProxy)
+	if !s.limiter.Allow("2fa_ip:"+ip, 20, 10*time.Minute) {
+		writeError(w, http.StatusTooManyRequests, "too many verification attempts, please try again later")
+		return
+	}
+
 	var req struct {
 		ChallengeToken string `json:"challengeToken"`
 		Code           string `json:"code"`
@@ -24,6 +66,10 @@ func (s *Server) handleLogin2FA(w http.ResponseWriter, r *http.Request) {
 	claims, err := auth.ParseToken(s.cfg.JWTSecret, strings.TrimSpace(req.ChallengeToken))
 	if err != nil || claims.Purpose != auth.Purpose2FA {
 		writeError(w, http.StatusUnauthorized, "2FA challenge expired or invalid, please sign in again")
+		return
+	}
+	if !s.limiter.CheckChallengeAllowed(claims.JTI, max2FAChallengeFailures) {
+		writeError(w, http.StatusTooManyRequests, "2FA challenge invalidated after too many attempts, please sign in again")
 		return
 	}
 
@@ -38,10 +84,12 @@ func (s *Server) handleLogin2FA(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !s.verifyTOTPOrRecovery(user, req.Code) {
+		s.limiter.RecordChallengeFailure(claims.JTI, max2FAChallengeFailures)
 		writeError(w, http.StatusUnauthorized, "invalid authenticator or recovery code")
 		return
 	}
 
+	s.limiter.BurnChallenge(claims.JTI)
 	s.db.RecordLogin(user.ID)
 	token, err := auth.SignToken(s.cfg.JWTSecret, user.ID, user.Username, user.Role, user.IsAdmin, user.TokenVersion, tokenTTL)
 	if err != nil {
@@ -55,14 +103,15 @@ func (s *Server) handleLogin2FA(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) verifyTOTPOrRecovery(user *db.User, code string) bool {
-	if auth.ValidateTOTPCode(user.TOTPSecret, code, time.Now()) {
+	plainSecret := s.decryptTOTPSecret(user.TOTPSecret)
+	if step, ok := auth.ValidateTOTPCodeWithStep(plainSecret, code, time.Now(), user.TOTPLastStep); ok {
+		s.db.UpdateTOTPLastStep(user.ID, step)
 		return true
 	}
 	// Check single-use recovery backup codes
-	normalized := strings.ToUpper(strings.TrimSpace(code))
 	hashes := s.db.GetTOTPRecoveryHashes(user)
 	for i, h := range hashes {
-		if auth.CheckPassword(h, normalized) {
+		if auth.CheckRecoveryCode(s.encryptionKey(), h, code) {
 			remaining := append([]string{}, hashes[:i]...)
 			remaining = append(remaining, hashes[i+1:]...)
 			_ = s.db.SaveTOTPRecoveryHashes(user.ID, remaining)
@@ -83,7 +132,12 @@ func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to generate secret")
 		return
 	}
-	if err := s.db.SavePendingTOTPSecret(u.ID, secret); err != nil {
+	encSecret, err := auth.EncryptSecretWithPurpose(s.encryptionKey(), "totp", secret)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encrypt secret")
+		return
+	}
+	if err := s.db.SavePendingTOTPSecret(u.ID, encSecret); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save setup state")
 		return
 	}
@@ -102,6 +156,10 @@ func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handle2FAVerify(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
+	if !s.limiter.Allow("2fa_verify:"+u.ID, 10, 10*time.Minute) {
+		writeError(w, http.StatusTooManyRequests, "too many verification attempts, please try again later")
+		return
+	}
 	var req struct {
 		Code string `json:"code"`
 	}
@@ -113,7 +171,9 @@ func (s *Server) handle2FAVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "no pending 2FA setup found, start setup again")
 		return
 	}
-	if !auth.ValidateTOTPCode(u.TOTPPendingSecret, req.Code, time.Now()) {
+	plainPending := s.decryptTOTPSecret(u.TOTPPendingSecret)
+	step, ok := auth.ValidateTOTPCodeWithStep(plainPending, req.Code, time.Now(), 0)
+	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid 6-digit verification code")
 		return
 	}
@@ -124,14 +184,14 @@ func (s *Server) handle2FAVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	hashes := make([]string, 0, len(recoveryCodes))
 	for _, c := range recoveryCodes {
-		h, err := auth.HashPassword(c)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to hash recovery codes")
-			return
-		}
-		hashes = append(hashes, h)
+		hashes = append(hashes, auth.HashRecoveryCode(s.encryptionKey(), c))
 	}
-	if err := s.db.EnableTOTP(u.ID, u.TOTPPendingSecret, hashes); err != nil {
+	encSecret, err := auth.EncryptSecretWithPurpose(s.encryptionKey(), "totp", plainPending)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encrypt 2FA secret")
+		return
+	}
+	if err := s.db.EnableTOTP(u.ID, encSecret, hashes, step); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to enable 2FA")
 		return
 	}
@@ -145,6 +205,10 @@ func (s *Server) handle2FAVerify(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handle2FADisable(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
+	if !s.limiter.Allow("2fa_disable:"+u.ID, 10, 10*time.Minute) {
+		writeError(w, http.StatusTooManyRequests, "too many attempts, please wait before retrying")
+		return
+	}
 	if !u.TOTPEnabled {
 		writeError(w, http.StatusBadRequest, "2FA is not enabled")
 		return
@@ -190,8 +254,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "current password is incorrect")
 		return
 	}
-	if len(req.NewPassword) < 6 {
-		writeError(w, http.StatusBadRequest, "new password must be at least 6 characters")
+	if err := auth.ValidatePasswordPolicy(req.NewPassword); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	hash, err := auth.HashPassword(req.NewPassword)
@@ -242,8 +306,12 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
-	if len(req.Username) < 2 || len(req.Password) < 6 {
-		writeError(w, http.StatusBadRequest, "username must be at least 2 chars and password at least 6 chars")
+	if len(req.Username) < 2 {
+		writeError(w, http.StatusBadRequest, "username must be at least 2 characters")
+		return
+	}
+	if err := auth.ValidatePasswordPolicy(req.Password); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	hash, err := auth.HashPassword(req.Password)
@@ -303,8 +371,8 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 
 	var pwHash string
 	if strings.TrimSpace(req.NewPassword) != "" {
-		if len(req.NewPassword) < 6 {
-			writeError(w, http.StatusBadRequest, "new password must be at least 6 characters")
+		if err := auth.ValidatePasswordPolicy(req.NewPassword); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		h, err := auth.HashPassword(req.NewPassword)

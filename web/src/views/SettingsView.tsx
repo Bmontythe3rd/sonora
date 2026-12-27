@@ -369,10 +369,10 @@ export const SettingsView: React.FC<{
             <input
               type="password"
               required
-              minLength={6}
+              minLength={8}
               value={newPw}
               onChange={(e) => setNewPw(e.target.value)}
-              placeholder="New password (min 6 chars)"
+              placeholder="New password (min 8 chars)"
               className="bg-[#121212] border border-white/15 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-[#1DB954] w-56"
             />
             <button

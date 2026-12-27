@@ -3,6 +3,13 @@ services:
     build: .
     container_name: sonora
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
       - "4533:4533"
     environment:
@@ -11,9 +18,11 @@ services:
       SONORA_ENABLE_ENRICHMENT: "true"
       SONORA_SCAN_INTERVAL_MIN: "30"
       SONORA_WATCH_MUSIC_DIR: "true"
-      # Optional: set a fixed master secret for JWTs and encrypted NAS passwords
-      # (auto-generated and persisted in /data/.jwt_secret if omitted)
+      # Set to true only when running behind a trusted TLS reverse proxy (Caddy, Nginx, Traefik)
+      SONORA_TRUST_PROXY: "false"
+      # Optional: fixed secrets (auto-generated in /data/.jwt_secret and /data/.enc_key if omitted)
       # SONORA_JWT_SECRET: "change-me-to-a-long-random-string"
+      # SONORA_ENCRYPTION_KEY: "change-me-to-a-separate-long-random-string"
     volumes:
       # Option A (Recommended): Add SMB/CIFS NAS shares directly inside Admin -> Music Sources (no mount needed!)
       # Option B: Mount a local host directory (or replace ./music with /mnt/nas/music)
