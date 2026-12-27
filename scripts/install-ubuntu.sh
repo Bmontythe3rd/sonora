@@ -29,7 +29,7 @@ if [[ ! -x "${BIN_PATH}" ]]; then
   fi
   if ! command -v go >/dev/null 2>&1; then
     ARCH="$(dpkg --print-architecture)"
-    curl -fsSL "https://go.dev/dl/go1.24.1.linux-${ARCH}.tar.gz" -o /tmp/go.tar.gz
+    curl -fsSL "https://go.dev/dl/go1.26.12.linux-${ARCH}.tar.gz" -o /tmp/go.tar.gz
     rm -rf /usr/local/go && tar -C /usr/local -xzf /tmp/go.tar.gz
     rm /tmp/go.tar.gz
     export PATH="/usr/local/go/bin:${PATH}"

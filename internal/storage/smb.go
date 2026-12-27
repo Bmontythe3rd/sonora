@@ -105,7 +105,12 @@ func normalizeSMBPath(p string) string {
 }
 
 // TestSMB verifies connectivity, authentication, share mount, and optional subpath access.
-func TestSMB(cfg SMBConfig) (int, error) {
+func TestSMB(cfg SMBConfig) (count int, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("malformed SMB directory response: %v", r)
+		}
+	}()
 	sess, err := DialSMB(cfg)
 	if err != nil {
 		return 0, err
@@ -121,7 +126,13 @@ func TestSMB(cfg SMBConfig) (int, error) {
 }
 
 // WalkFiles recursively enumerates files under subpath on the SMB share.
-func (s *SMBSession) WalkFiles(subpath string, fn func(entry SMBEntry) error) error {
+// Recovers safely from malformed SMB server ReadDir panics (defense-in-depth for GO-2026-5051).
+func (s *SMBSession) WalkFiles(subpath string, fn func(entry SMBEntry) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("malformed SMB directory response: %v", r)
+		}
+	}()
 	start := normalizeSMBPath(subpath)
 	return fs.WalkDir(s.share.DirFS("."), start, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -192,7 +203,12 @@ func (s *SMBSession) CopyToWriter(relPath string, dst io.Writer) error {
 	return err
 }
 
-// ReadDir lists directory entries at a given slash-separated SMB path.
-func (s *SMBSession) ReadDir(dirPath string) ([]fs.FileInfo, error) {
+// ReadDir lists directory entries at a given slash-separated SMB path (panic-guarded for GO-2026-5051).
+func (s *SMBSession) ReadDir(dirPath string) (entries []fs.FileInfo, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("malformed SMB directory response: %v", r)
+		}
+	}()
 	return s.share.ReadDir(normalizeSMBPath(dirPath))
 }
