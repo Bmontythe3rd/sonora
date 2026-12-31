@@ -29,10 +29,11 @@ type ProbedTrack struct {
 	Codec       string
 	Bitrate     int // kbps
 	SampleRate  int
-	BitDepth    int
-	Channels    int
-	HasEmbedded bool
-	Lyrics      string
+	BitDepth      int
+	Channels      int
+	HasEmbedded   bool
+	IsCompilation bool
+	Lyrics        string
 }
 
 type ffprobeOutput struct {
@@ -155,12 +156,13 @@ func ProbeFileWithVirtualPath(ctx context.Context, ffprobePath, diskPath, virtua
 
 	pt.Title = firstTag(tags, "title")
 	pt.Artist = firstTag(tags, "artist", "performer", "tpe1")
-	pt.AlbumArtist = firstTag(tags, "album_artist", "albumartist", "band", "tpe2")
+	pt.AlbumArtist = normalizeAlbumArtist(firstTag(tags, "album_artist", "albumartist", "album artist", "aart", "band", "tpe2", "ensemble"))
 	pt.Album = firstTag(tags, "album", "talb")
 	pt.Genre = normalizeGenre(firstTag(tags, "genre", "tcon"))
 	pt.Year = parseYear(firstTag(tags, "date", "year", "tyer", "tdrc", "originaldate"))
 	pt.TrackNumber = parseSlashInt(firstTag(tags, "track", "tracknumber", "trck"), 0)
 	pt.DiscNumber = parseSlashInt(firstTag(tags, "disc", "discnumber", "tpos"), 1)
+	pt.IsCompilation = parseBoolTag(firstTag(tags, "compilation", "tcmp", "cpil", "itunescompilation"))
 	pt.Lyrics = firstTag(tags, "lyrics", "unsyncedlyrics", "lyrics-eng", "uslt")
 
 	// Fallback: check for sidecar .lrc lyrics file on disk
@@ -174,6 +176,9 @@ func ProbeFileWithVirtualPath(ctx context.Context, ffprobePath, diskPath, virtua
 	// Smart folder & filename fallback when files are untagged or partially tagged
 	applyPathHeuristics(pt, virtualPath, musicRoot)
 
+	if pt.AlbumArtist == "" && pt.IsCompilation {
+		pt.AlbumArtist = "Various Artists"
+	}
 	if pt.AlbumArtist == "" {
 		pt.AlbumArtist = pt.Artist
 	}
@@ -270,6 +275,9 @@ func applyPathHeuristics(pt *ProbedTrack, filePath, musicRoot string) {
 				}
 			}
 		}
+		if pt.AlbumArtist == "" && isVariousArtistsContainer(folderArtist) {
+			pt.AlbumArtist = "Various Artists"
+		}
 		if pt.Artist == "" && folderArtist != "" {
 			pt.Artist = folderArtist
 		}
@@ -295,6 +303,37 @@ func applyPathHeuristics(pt *ProbedTrack, filePath, musicRoot string) {
 func isDiscFolder(name string) bool {
 	l := strings.ToLower(strings.TrimSpace(name))
 	return strings.HasPrefix(l, "cd") || strings.HasPrefix(l, "disc") || strings.HasPrefix(l, "disk")
+}
+
+func isVariousArtistsContainer(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "various artists", "various", "va", "v.a.", "v/a", "compilations", "compilation":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeAlbumArtist(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	switch strings.ToLower(s) {
+	case "various artists", "various", "va", "v.a.", "v/a":
+		return "Various Artists"
+	default:
+		return s
+	}
+}
+
+func parseBoolTag(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
 }
 
 func firstTag(tags map[string]string, keys ...string) string {
