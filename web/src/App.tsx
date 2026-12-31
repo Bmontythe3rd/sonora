@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Home, LogOut, Search, Settings, Shield, Heart } from 'lucide-react';
 import { api, getToken, setToken } from './api';
+import { CreatePlaylistModal } from './components/CreatePlaylistModal';
 import { PlayerBar } from './components/PlayerBar';
 import { RightDrawer } from './components/RightDrawer';
 import { Sidebar } from './components/Sidebar';
@@ -29,6 +30,7 @@ const Shell: React.FC<{ user: User; onUserUpdated: (u: User) => void; onLogout: 
   const [artists, setArtists] = useState<Artist[]>([]);
   const [likedCount, setLikedCount] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [showCreatePlaylistModal, setShowCreatePlaylistModal] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -77,10 +79,8 @@ const Shell: React.FC<{ user: User; onUserUpdated: (u: User) => void; onLogout: 
   const goBack = () => setHistoryIdx((i) => Math.max(0, i - 1));
   const goForward = () => setHistoryIdx((i) => Math.min(history.length - 1, i + 1));
 
-  const handleCreatePlaylist = async () => {
-    const name = prompt('New playlist name:');
-    if (!name || !name.trim()) return;
-    const pl = await api.createPlaylist(name.trim());
+  const handleCreatePlaylist = async (name: string, description: string) => {
+    const pl = await api.createPlaylist(name, description);
     setPlaylists((prev) => [pl, ...prev]);
     navigate({ page: 'playlist', id: pl.id });
     showToast(`Created "${pl.name}"`);
@@ -120,7 +120,7 @@ const Shell: React.FC<{ user: User; onUserUpdated: (u: User) => void; onLogout: 
           albums={albums}
           artists={artists}
           likedCount={likedCount}
-          onCreatePlaylist={handleCreatePlaylist}
+          onCreatePlaylist={() => setShowCreatePlaylistModal(true)}
         />
 
         {/* Center Main Viewport */}
@@ -258,6 +258,13 @@ const Shell: React.FC<{ user: User; onUserUpdated: (u: User) => void; onLogout: 
 
       {/* Bottom Persistent Player */}
       <PlayerBar onNavigate={navigate} />
+
+      {/* Create Playlist Modal */}
+      <CreatePlaylistModal
+        isOpen={showCreatePlaylistModal}
+        onClose={() => setShowCreatePlaylistModal(false)}
+        onCreate={handleCreatePlaylist}
+      />
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -14,6 +14,37 @@ import {
 import { api, formatBytes, formatTotalTime, setToken } from '../api';
 import { usePlayer } from '../context/PlayerContext';
 import type { LibraryStats, ScanStatus, StreamFormat, StreamQuality, User } from '../types';
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea copy (e.g. clipboard permission denied)
+    }
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '0';
+  textarea.style.left = '-9999px';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+
+  try {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
 
 export const SettingsView: React.FC<{
   user: User;
@@ -31,7 +62,8 @@ export const SettingsView: React.FC<{
   const [totpSetup, setTotpSetup] = useState<{ secret: string; otpauthUrl: string; qrDataUrl: string } | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
-  const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedTarget, setCopiedTarget] = useState<'secret' | 'recovery' | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   // Disable 2FA State
   const [showDisable2FA, setShowDisable2FA] = useState(false);
@@ -150,10 +182,29 @@ export const SettingsView: React.FC<{
     }
   };
 
-  const copyText = (text: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedKey(true);
-    setTimeout(() => setCopiedKey(false), 1800);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const copyText = async (text: string, target: 'secret' | 'recovery') => {
+    setError(null);
+    const ok = await copyToClipboard(text);
+    if (!ok) {
+      setError('Could not copy automatically — please select and copy the text manually.');
+      return;
+    }
+    setCopiedTarget(target);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedTarget(null);
+      copyTimerRef.current = null;
+    }, 2000);
   };
 
   const serverOrigin = window.location.origin;
@@ -233,11 +284,15 @@ export const SettingsView: React.FC<{
                   </code>
                   <button
                     type="button"
-                    onClick={() => copyText(totpSetup.secret)}
+                    onClick={() => copyText(totpSetup.secret, 'secret')}
                     className="text-[#B3B3B3] hover:text-white p-1"
                     title="Copy secret key"
                   >
-                    {copiedKey ? <Check className="w-4 h-4 text-[#1DB954]" /> : <Copy className="w-4 h-4" />}
+                    {copiedTarget === 'secret' ? (
+                      <Check className="w-4 h-4 text-[#1DB954]" />
+                    ) : (
+                      <Copy className="w-4 h-4" />
+                    )}
                   </button>
                 </div>
               </div>
@@ -276,14 +331,24 @@ export const SettingsView: React.FC<{
         {/* Recovery Backup Codes (shown once after enabling) */}
         {recoveryCodes && (
           <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-5 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="text-sm font-bold text-amber-300">Save Your Single-Use Recovery Codes</div>
               <button
-                onClick={() => copyText(recoveryCodes.join('\n'))}
-                className="text-xs px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5"
+                type="button"
+                onClick={() => copyText(recoveryCodes.join('\n'), 'recovery')}
+                className="text-xs px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5 transition-colors"
               >
-                <Copy className="w-3.5 h-3.5" />
-                Copy All
+                {copiedTarget === 'recovery' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#1DB954]" />
+                    Copied!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy All
+                  </>
+                )}
               </button>
             </div>
             <p className="text-xs text-[#B3B3B3]">
