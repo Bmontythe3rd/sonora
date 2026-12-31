@@ -37,14 +37,25 @@ class SessionStore(context: Context) {
         get() = prefs.getString("username", "") ?: ""
         set(value) = prefs.edit().putString("username", value).apply()
 
+    var isAdmin: Boolean
+        get() = prefs.getBoolean("is_admin", false)
+        set(value) = prefs.edit().putBoolean("is_admin", value).apply()
+
     var quality: String
         get() = prefs.getString("quality", "192") ?: "192"
         set(value) = prefs.edit().putString("quality", value).apply()
+
+    var streamFormat: String
+        get() = prefs.getString("stream_format", "mp3") ?: "mp3"
+        set(value) = prefs.edit().putString("stream_format", value).apply()
 
     val isLoggedIn: Boolean
         get() = serverUrl.isNotBlank() && token.isNotBlank()
 
     fun clearAuth() {
-        prefs.edit().remove("token").apply()
+        prefs.edit()
+            .remove("token")
+            .remove("is_admin")
+            .apply()
     }
 }

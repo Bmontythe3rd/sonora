@@ -9,10 +9,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -64,10 +63,17 @@ fun CoverArt(
 fun HomeScreen(
     api: SonoraApi,
     home: HomeResponse?,
+    playlists: List<PlaylistDto>,
+    isAdmin: Boolean,
+    userInitial: String,
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
+    onOpenPlaylist: (String) -> Unit,
     onOpenLikes: () -> Unit,
-    onPlayTracks: (List<TrackDto>, Int) -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenAdmin: () -> Unit,
+    onRefresh: () -> Unit,
+    onPlayTracks: (List<TrackDto>, Int, Boolean) -> Unit
 ) {
     val greeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -88,16 +94,53 @@ fun HomeScreen(
                     endY = 650f
                 )
             ),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 140.dp)
+        contentPadding = PaddingValues(top = 12.dp, bottom = 140.dp)
     ) {
+        // Header Bar with Greeting + Admin & Profile/Settings shortcuts
         item {
-            Text(
-                text = greeting,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Black,
-                color = Color.White,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = greeting,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Rounded.Refresh, "Refresh", tint = Color.White.copy(alpha = 0.85f))
+                    }
+                    if (isAdmin) {
+                        IconButton(onClick = onOpenAdmin) {
+                            Icon(Icons.Rounded.AdminPanelSettings, "Admin Console", tint = SpotifyGreen)
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(SpotifyGreen)
+                            .clickable { onOpenSettings() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            userInitial.take(1).uppercase().ifBlank { "S" },
+                            color = Color.Black,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+            }
         }
 
         // Quick-pick 2-column grid (Liked Songs + 5 recent albums)
@@ -194,7 +237,61 @@ fun HomeScreen(
                             Column(
                                 modifier = Modifier
                                     .width(140.dp)
-                                    .clickable { onPlayTracks(home.recentlyPlayed, idx) }
+                                    .clickable { onPlayTracks(home.recentlyPlayed, idx, false) }
+                            ) {
+                                CoverArt(
+                                    url = api.artworkUrl(track.artworkId),
+                                    contentDescription = track.title,
+                                    modifier = Modifier.size(140.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artistName, color = SpotifySubdued, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Your Playlists Shelf
+            val homePlaylists = if (playlists.isNotEmpty()) playlists else home.playlists
+            if (homePlaylists.isNotEmpty()) {
+                item {
+                    SectionHeader("Your playlists")
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(homePlaylists, key = { it.id }) { pl ->
+                            Column(
+                                modifier = Modifier
+                                    .width(144.dp)
+                                    .clickable { onOpenPlaylist(pl.id) }
+                            ) {
+                                PlaylistMosaicArt(api, pl.coverArtIds, Modifier.size(144.dp))
+                                Spacer(Modifier.height(8.dp))
+                                Text(pl.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${pl.trackCount} songs", color = SpotifySubdued, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // On Repeat (Top Tracks) Shelf
+            if (home.topTracks.isNotEmpty()) {
+                item {
+                    SectionHeader("On repeat")
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(home.topTracks.indices.toList()) { idx ->
+                            val track = home.topTracks[idx]
+                            Column(
+                                modifier = Modifier
+                                    .width(140.dp)
+                                    .clickable { onPlayTracks(home.topTracks, idx, false) }
                             ) {
                                 CoverArt(
                                     url = api.artworkUrl(track.artworkId),
