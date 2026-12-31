@@ -21,30 +21,44 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonora.music.data.*
-import kotlinx.coroutines.launch
 
 @Composable
 fun LibraryScreen(
-    session: SessionStore,
     api: SonoraApi,
+    playlists: List<PlaylistDto>,
+    likedCount: Int,
+    isAdmin: Boolean,
+    canManagePlaylists: Boolean,
+    onCreatePlaylist: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onOpenLikes: () -> Unit,
-    onLogout: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenAdmin: () -> Unit
 ) {
     var filter by remember { mutableStateOf("Playlists") }
-    var playlists by remember { mutableStateOf<List<PlaylistDto>>(emptyList()) }
+    var searchFilter by remember { mutableStateOf("") }
+    var showSearchBar by remember { mutableStateOf(false) }
     var albums by remember { mutableStateOf<List<AlbumDto>>(emptyList()) }
     var artists by remember { mutableStateOf<List<ArtistDto>>(emptyList()) }
-    var quality by remember { mutableStateOf(session.quality) }
-    var showQualityDialog by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        runCatching { playlists = api.playlists().playlists }
         runCatching { albums = api.albums().albums }
         runCatching { artists = api.artists().artists }
+    }
+
+    val q = searchFilter.trim().lowercase()
+    val filteredPlaylists = remember(playlists, q) {
+        if (q.isEmpty()) playlists else playlists.filter { it.name.lowercase().contains(q) }
+    }
+    val filteredAlbums = remember(albums, q) {
+        if (q.isEmpty()) albums else albums.filter {
+            it.title.lowercase().contains(q) || it.artistName.lowercase().contains(q)
+        }
+    }
+    val filteredArtists = remember(artists, q) {
+        if (q.isEmpty()) artists else artists.filter { it.name.lowercase().contains(q) }
     }
 
     Column(
@@ -53,28 +67,57 @@ fun LibraryScreen(
             .background(SpotifySurface)
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Your Library", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
-            Row {
-                IconButton(onClick = { showQualityDialog = true }) {
-                    Icon(Icons.Rounded.Tune, "Audio Quality", tint = SpotifySubdued)
+            Text("Your Library", fontSize = 25.sp, fontWeight = FontWeight.Black, color = Color.White)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = {
+                    showSearchBar = !showSearchBar
+                    if (!showSearchBar) searchFilter = ""
+                }) {
+                    Icon(Icons.Rounded.Search, "Filter library", tint = if (showSearchBar) SpotifyGreen else Color.White)
                 }
-                IconButton(onClick = { scope.launch { api.triggerScan() } }) {
-                    Icon(Icons.Rounded.Refresh, "Rescan Server", tint = SpotifySubdued)
+                if (canManagePlaylists) {
+                    IconButton(onClick = onCreatePlaylist) {
+                        Icon(Icons.Rounded.Add, "Create playlist", tint = Color.White, modifier = Modifier.size(26.dp))
+                    }
                 }
-                IconButton(onClick = onLogout) {
-                    Icon(Icons.Rounded.Logout, "Log Out", tint = SpotifySubdued)
+                if (isAdmin) {
+                    IconButton(onClick = onOpenAdmin) {
+                        Icon(Icons.Rounded.AdminPanelSettings, "Admin Console", tint = SpotifyGreen)
+                    }
+                }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Rounded.Settings, "Settings", tint = SpotifySubdued)
                 }
             }
         }
 
+        if (showSearchBar) {
+            OutlinedTextField(
+                value = searchFilter,
+                onValueChange = { searchFilter = it },
+                placeholder = { Text("Filter $filter...") },
+                singleLine = true,
+                trailingIcon = {
+                    if (searchFilter.isNotEmpty()) {
+                        IconButton(onClick = { searchFilter = "" }) {
+                            Icon(Icons.Rounded.Close, "Clear")
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            )
+        }
+
         // Filter Chips
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
             listOf("Playlists", "Albums", "Artists").forEach { tab ->
                 val selected = filter == tab
                 Box(
@@ -96,31 +139,63 @@ fun LibraryScreen(
 
         LazyColumn(contentPadding = PaddingValues(bottom = 140.dp)) {
             if (filter == "Playlists") {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenLikes() }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+                // Liked Songs pinned row
+                if (q.isEmpty() || "liked songs".contains(q)) {
+                    item {
+                        Row(
                             modifier = Modifier
-                                .size(56.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Brush.linearGradient(listOf(Color(0xFF450AF5), Color(0xFFC4EFD9)))),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .clickable { onOpenLikes() }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Favorite, null, tint = Color.White)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text("Liked Songs", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text("Pinned playlist", color = SpotifySubdued, fontSize = 12.sp)
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Brush.linearGradient(listOf(Color(0xFF450AF5), Color(0xFFC4EFD9)))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Favorite, null, tint = Color.White)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text("Liked Songs", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("Playlist • $likedCount songs", color = SpotifySubdued, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
-                items(playlists) { pl ->
+
+                // Inline "+ Create Playlist" tile
+                if (canManagePlaylists && q.isEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCreatePlaylist() }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(SpotifyElevated),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Add, null, tint = SpotifyGreen, modifier = Modifier.size(28.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text("Create Playlist", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text("Start a new collection", color = SpotifySubdued, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                items(filteredPlaylists, key = { it.id }) { pl ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -128,16 +203,16 @@ fun LibraryScreen(
                             .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CoverArt(api.artworkUrl(pl.coverArtIds.firstOrNull().orEmpty()), pl.name, Modifier.size(56.dp))
+                        PlaylistMosaicArt(api, pl.coverArtIds, Modifier.size(56.dp))
                         Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(pl.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Column(Modifier.weight(1f)) {
+                            Text(pl.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("Playlist • ${pl.trackCount} songs", color = SpotifySubdued, fontSize = 12.sp)
                         }
                     }
                 }
             } else if (filter == "Albums") {
-                items(albums) { al ->
+                items(filteredAlbums, key = { it.id }) { al ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -154,7 +229,7 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                items(artists) { ar ->
+                items(filteredArtists, key = { it.id }) { ar ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -172,46 +247,5 @@ fun LibraryScreen(
                 }
             }
         }
-    }
-
-    if (showQualityDialog) {
-        AlertDialog(
-            onDismissRequest = { showQualityDialog = false },
-            containerColor = SpotifyElevated,
-            title = { Text("Streaming Quality", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    listOf(
-                        "original" to "Original (Lossless / Direct)",
-                        "320" to "Very High (320 kbps MP3)",
-                        "192" to "Normal (192 kbps MP3)",
-                        "128" to "Data Saver (128 kbps MP3)"
-                    ).forEach { (value, label) ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    quality = value
-                                    session.quality = value
-                                    showQualityDialog = false
-                                }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = quality == value, onClick = {
-                                quality = value
-                                session.quality = value
-                                showQualityDialog = false
-                            })
-                            Spacer(Modifier.width(8.dp))
-                            Text(label, color = Color.White, fontSize = 14.sp)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showQualityDialog = false }) { Text("Close", color = SpotifyGreen) }
-            }
-        )
     }
 }

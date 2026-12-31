@@ -14,6 +14,7 @@ import com.sonora.music.data.SonoraApi
 import com.sonora.music.data.TrackDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,7 +30,9 @@ data class PlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
-    val repeatMode: Int = Player.REPEAT_MODE_OFF
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val sleepTimerRemainingSec: Int = 0,
+    val sleepAtEndOfTrack: Boolean = false
 )
 
 class PlayerController(
@@ -44,6 +47,9 @@ class PlayerController(
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     private var trackQueue: List<TrackDto> = emptyList()
+    private var sleepTimerJob: Job? = null
+    private var sleepRemainingSec: Int = 0
+    private var sleepAtEndOfTrack: Boolean = false
 
     init {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
@@ -58,6 +64,10 @@ class PlayerController(
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    if (sleepAtEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                        sleepAtEndOfTrack = false
+                        mc.pause()
+                    }
                     syncState()
                     val cur = _state.value.currentTrack
                     if (cur != null) {
@@ -66,6 +76,9 @@ class PlayerController(
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (sleepAtEndOfTrack && playbackState == Player.STATE_ENDED) {
+                        sleepAtEndOfTrack = false
+                    }
                     syncState()
                 }
 
@@ -80,7 +93,7 @@ class PlayerController(
             syncState()
         }, MoreExecutors.directExecutor())
 
-        // Periodic position ticker for smooth scrubber
+        // Periodic position ticker for smooth scrubber & lyrics sync
         scope.launch {
             while (true) {
                 val mc = controller
@@ -92,38 +105,93 @@ class PlayerController(
                         durationMs = dur
                     )
                 }
-                delay(500)
+                delay(400)
             }
         }
     }
 
-    fun playTracks(tracks: List<TrackDto>, startIndex: Int = 0) {
+    private fun buildMediaItem(t: TrackDto): MediaItem {
+        val meta = MediaMetadata.Builder()
+            .setTitle(t.title)
+            .setArtist(t.artistName)
+            .setAlbumTitle(t.albumTitle)
+            .apply {
+                api.artworkUrl(t.artworkId)?.let { setArtworkUri(Uri.parse(it)) }
+            }
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(t.id)
+            .setUri(api.streamUrl(t.id))
+            .setMediaMetadata(meta)
+            .build()
+    }
+
+    fun playTracks(tracks: List<TrackDto>, startIndex: Int = 0, shuffle: Boolean = false) {
         val mc = controller ?: return
         if (tracks.isEmpty()) return
         val idx = startIndex.coerceIn(0, tracks.lastIndex)
-        trackQueue = tracks
+        trackQueue = tracks.toList()
 
-        val items = tracks.map { t ->
-            val meta = MediaMetadata.Builder()
-                .setTitle(t.title)
-                .setArtist(t.artistName)
-                .setAlbumTitle(t.albumTitle)
-                .apply {
-                    api.artworkUrl(t.artworkId)?.let { setArtworkUri(Uri.parse(it)) }
-                }
-                .build()
-            MediaItem.Builder()
-                .setMediaId(t.id)
-                .setUri(api.streamUrl(t.id))
-                .setMediaMetadata(meta)
-                .build()
-        }
-
+        val items = trackQueue.map(::buildMediaItem)
+        mc.shuffleModeEnabled = shuffle
         mc.setMediaItems(items, idx, 0L)
         mc.prepare()
         mc.play()
         syncState()
-        scope.launch { api.recordPlay(tracks[idx].id) }
+        scope.launch { api.recordPlay(trackQueue[idx].id) }
+    }
+
+    fun playNext(track: TrackDto) {
+        val mc = controller ?: return
+        if (trackQueue.isEmpty() || mc.mediaItemCount == 0) {
+            playTracks(listOf(track), 0)
+            return
+        }
+        val insertIdx = (mc.currentMediaItemIndex + 1).coerceIn(0, trackQueue.size)
+        val mutable = trackQueue.toMutableList()
+        mutable.add(insertIdx, track)
+        trackQueue = mutable
+        mc.addMediaItem(insertIdx, buildMediaItem(track))
+        syncState()
+    }
+
+    fun addToQueue(track: TrackDto) {
+        val mc = controller ?: return
+        if (trackQueue.isEmpty() || mc.mediaItemCount == 0) {
+            playTracks(listOf(track), 0)
+            return
+        }
+        trackQueue = trackQueue + track
+        mc.addMediaItem(buildMediaItem(track))
+        syncState()
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val mc = controller ?: return
+        if (index !in trackQueue.indices) return
+        mc.seekTo(index, 0L)
+        if (!mc.isPlaying) mc.play()
+        syncState()
+    }
+
+    fun removeFromQueue(index: Int) {
+        val mc = controller ?: return
+        if (index !in trackQueue.indices) return
+        if (index == mc.currentMediaItemIndex) return
+        val mutable = trackQueue.toMutableList()
+        mutable.removeAt(index)
+        trackQueue = mutable
+        mc.removeMediaItem(index)
+        syncState()
+    }
+
+    fun clearUpcomingQueue() {
+        val mc = controller ?: return
+        val curIdx = mc.currentMediaItemIndex
+        if (curIdx < 0 || curIdx >= trackQueue.lastIndex) return
+        mc.removeMediaItems(curIdx + 1, mc.mediaItemCount)
+        trackQueue = trackQueue.take(curIdx + 1)
+        syncState()
     }
 
     fun togglePlayPause() {
@@ -159,6 +227,35 @@ class PlayerController(
         }
     }
 
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepAtEndOfTrack = false
+        if (minutes <= 0) {
+            sleepRemainingSec = 0
+            syncState()
+            return
+        }
+        sleepRemainingSec = minutes * 60
+        syncState()
+        sleepTimerJob = scope.launch {
+            while (sleepRemainingSec > 0) {
+                delay(1000)
+                sleepRemainingSec = (sleepRemainingSec - 1).coerceAtLeast(0)
+                _state.value = _state.value.copy(sleepTimerRemainingSec = sleepRemainingSec)
+                if (sleepRemainingSec == 0) {
+                    controller?.pause()
+                }
+            }
+        }
+    }
+
+    fun setSleepAtEndOfTrack(enabled: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepRemainingSec = 0
+        sleepAtEndOfTrack = enabled
+        syncState()
+    }
+
     fun updateTrackLiked(trackId: String, liked: Boolean) {
         trackQueue = trackQueue.map { if (it.id == trackId) it.copy(liked = liked) else it }
         syncState()
@@ -177,11 +274,14 @@ class PlayerController(
             positionMs = mc.currentPosition.coerceAtLeast(0L),
             durationMs = dur,
             shuffleEnabled = mc.shuffleModeEnabled,
-            repeatMode = mc.repeatMode
+            repeatMode = mc.repeatMode,
+            sleepTimerRemainingSec = sleepRemainingSec,
+            sleepAtEndOfTrack = sleepAtEndOfTrack
         )
     }
 
     fun release() {
+        sleepTimerJob?.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
     }
 }
