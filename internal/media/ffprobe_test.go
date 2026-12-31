@@ -47,3 +47,16 @@ func TestApplyPathHeuristics_VariousArtistsContainer(t *testing.T) {
 		t.Fatalf("expected track Artist 'Ruby' preserved, got %q", pt.Artist)
 	}
 }
+
+func TestIsDiscFolder(t *testing.T) {
+	for _, yes := range []string{"CD1", "CD 2", "Disc 1", "disc_02", "Disk-3"} {
+		if !isDiscFolder(yes) {
+			t.Errorf("isDiscFolder(%q) = false, want true", yes)
+		}
+	}
+	for _, no := range []string{"Discovery", "Disclosure", "Discography", "CDs", "Albums"} {
+		if isDiscFolder(no) {
+			t.Errorf("isDiscFolder(%q) = true, want false", no)
+		}
+	}
+}

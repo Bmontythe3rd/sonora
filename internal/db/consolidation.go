@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
 
 const VariousArtistsName = "Various Artists"
+
+var discDirRe = regexp.MustCompile(`^(?i)(?:cd|disc|disk)[\s._-]*\d+$`)
 
 type trackAlbumRow struct {
 	TrackID        string
@@ -199,6 +202,7 @@ func shouldMergeAlbums(a, b *albumSummary, soundtrackTitle bool) bool {
 	sameArt := hasOverlap(a.ArtworkIDs, b.ArtworkIDs)
 	sameDir := hasOverlap(a.Dirs, b.Dirs)
 	disjointTracks := !hasSlotOverlap(a.TrackSlots, b.TrackSlots)
+	compatibleYear := a.Year == 0 || b.Year == 0 || a.Year == b.Year
 
 	// Rule 1: Identical cover artwork hash (SHA-256) with the same album title.
 	// Handles soundtracks even when files are split across per-artist folders.
@@ -207,8 +211,8 @@ func shouldMergeAlbums(a, b *albumSummary, soundtrackTitle bool) bool {
 	}
 
 	// Rule 2: Tracks share the same album directory (ignoring CD1/Disc 2 subfolders)
-	// and do not have conflicting track numbers.
-	if sameDir && disjointTracks {
+	// with compatible release years (handles 2-CD soundtracks missing disc_number tags).
+	if sameDir && compatibleYear {
 		return true
 	}
 
@@ -217,7 +221,7 @@ func shouldMergeAlbums(a, b *albumSummary, soundtrackTitle bool) bool {
 	if a.HasNumbered && b.HasNumbered && disjointTracks {
 		sameYear := a.Year > 0 && b.Year > 0 && a.Year == b.Year
 		smallFragment := len(a.Tracks) <= 3 || len(b.Tracks) <= 3
-		if (sameYear && smallFragment) || (soundtrackTitle && (a.Year == 0 || b.Year == 0 || a.Year == b.Year)) {
+		if (sameYear && smallFragment) || (soundtrackTitle && compatibleYear) {
 			return true
 		}
 	}
@@ -369,8 +373,8 @@ func albumDirKey(sourceID, filePath string) string {
 }
 
 func stripDiscDir(slashDir string) string {
-	base := strings.ToLower(strings.TrimSpace(path.Base(slashDir)))
-	if strings.HasPrefix(base, "cd") || strings.HasPrefix(base, "disc") || strings.HasPrefix(base, "disk") {
+	base := strings.TrimSpace(path.Base(slashDir))
+	if discDirRe.MatchString(base) {
 		parent := path.Dir(slashDir)
 		if parent != "." && parent != "/" && parent != "" {
 			return parent

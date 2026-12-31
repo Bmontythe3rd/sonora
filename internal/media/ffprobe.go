@@ -16,19 +16,19 @@ import (
 
 // ProbedTrack contains extracted tags and technical stream info for any audio file.
 type ProbedTrack struct {
-	Title       string
-	Artist      string
-	AlbumArtist string
-	Album       string
-	Genre       string
-	Year        int
-	TrackNumber int
-	DiscNumber  int
-	DurationSec float64
-	Format      string
-	Codec       string
-	Bitrate     int // kbps
-	SampleRate  int
+	Title         string
+	Artist        string
+	AlbumArtist   string
+	Album         string
+	Genre         string
+	Year          int
+	TrackNumber   int
+	DiscNumber    int
+	DurationSec   float64
+	Format        string
+	Codec         string
+	Bitrate       int // kbps
+	SampleRate    int
 	BitDepth      int
 	Channels      int
 	HasEmbedded   bool
@@ -38,16 +38,16 @@ type ProbedTrack struct {
 
 type ffprobeOutput struct {
 	Streams []struct {
-		CodecType       string            `json:"codec_type"`
-		CodecName       string            `json:"codec_name"`
-		SampleRate      string            `json:"sample_rate"`
-		Channels        int               `json:"channels"`
-		BitsPerSample   int               `json:"bits_per_sample"`
-		BitsPerRaw      string            `json:"bits_per_raw_sample"`
-		BitRate         string            `json:"bit_rate"`
-		Duration        string            `json:"duration"`
-		Disposition     map[string]int    `json:"disposition"`
-		Tags            map[string]string `json:"tags"`
+		CodecType     string            `json:"codec_type"`
+		CodecName     string            `json:"codec_name"`
+		SampleRate    string            `json:"sample_rate"`
+		Channels      int               `json:"channels"`
+		BitsPerSample int               `json:"bits_per_sample"`
+		BitsPerRaw    string            `json:"bits_per_raw_sample"`
+		BitRate       string            `json:"bit_rate"`
+		Duration      string            `json:"duration"`
+		Disposition   map[string]int    `json:"disposition"`
+		Tags          map[string]string `json:"tags"`
 	} `json:"streams"`
 	Format struct {
 		FormatName string            `json:"format_name"`
@@ -58,9 +58,10 @@ type ffprobeOutput struct {
 }
 
 var (
-	yearRe      = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)
-	trackFileRe = regexp.MustCompile(`^(?:(\d{1,2})\s*[-._]\s*)?(.+)$`)
-	albumYearRe = regexp.MustCompile(`^(.+?)\s*[\(\[]\s*(19\d{2}|20\d{2})\s*[\)\]]$`)
+	yearRe       = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)
+	trackFileRe  = regexp.MustCompile(`^(?:(\d{1,2})\s*[-._]\s*)?(.+)$`)
+	albumYearRe  = regexp.MustCompile(`^(.+?)\s*[\(\[]\s*(19\d{2}|20\d{2})\s*[\)\]]$`)
+	discFolderRe = regexp.MustCompile(`^(?i)(?:cd|disc|disk)[\s._-]*\d+$`)
 )
 
 // ProbeFile extracts metadata and stream details from any FFmpeg-supported audio file.
@@ -301,8 +302,7 @@ func applyPathHeuristics(pt *ProbedTrack, filePath, musicRoot string) {
 }
 
 func isDiscFolder(name string) bool {
-	l := strings.ToLower(strings.TrimSpace(name))
-	return strings.HasPrefix(l, "cd") || strings.HasPrefix(l, "disc") || strings.HasPrefix(l, "disk")
+	return discFolderRe.MatchString(strings.TrimSpace(name))
 }
 
 func isVariousArtistsContainer(name string) bool {

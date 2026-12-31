@@ -67,8 +67,9 @@ func TestConsolidateSplitAlbums_SoundtrackSameFolderAndDifferentFolders(t *testi
 	insertSplitTrack(t, d, "Silverchair", "Silverchair", "The Cable Guy: Original Motion Picture Soundtrack", 1996, 1, 4, "art-cable-guy", "smb://nas1/Silverchair/The Cable Guy/04 - Blind.mp3", "nas1")
 
 	// Case 3: Multi-disc soundtrack in CD1/CD2 subfolders without embedded artwork
+	// (even when disc_number tag is missing on CD2 so both tracks default to disc=1, track=1)
 	insertSplitTrack(t, d, "Artist Alpha", "Artist Alpha", "Matrix Reloaded OST", 2003, 1, 1, "", "smb://nas1/Soundtracks/Matrix Reloaded/CD1/01.flac", "nas1")
-	insertSplitTrack(t, d, "Artist Beta", "Artist Beta", "Matrix Reloaded OST", 2003, 2, 1, "", "smb://nas1/Soundtracks/Matrix Reloaded/CD2/01.flac", "nas1")
+	insertSplitTrack(t, d, "Artist Beta", "Artist Beta", "Matrix Reloaded OST", 2003, 1, 1, "", "smb://nas1/Soundtracks/Matrix Reloaded/CD2/01.flac", "nas1")
 
 	// Case 4: Two genuinely DIFFERENT albums with the same title ("Greatest Hits")
 	insertSplitTrack(t, d, "Queen", "Queen", "Greatest Hits", 1981, 1, 1, "art-queen", "smb://nas1/Queen/Greatest Hits/01 - Bohemian Rhapsody.flac", "nas1")
