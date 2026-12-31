@@ -43,6 +43,12 @@ func main() {
 	}
 	defer database.Close()
 
+	if merged, err := database.ConsolidateSplitAlbums(); err != nil {
+		log.Printf("WARNING: consolidate split albums on startup: %v", err)
+	} else if merged > 0 {
+		log.Printf("Consolidated %d split soundtrack/compilation album entries", merged)
+	}
+
 	artStore := metadata.NewArtworkStore(cfg.ArtworkDir())
 	enricher := metadata.NewEnricher(database, artStore, cfg.EnableEnrichment)
 	sc := scanner.New(cfg, database, artStore, enricher)

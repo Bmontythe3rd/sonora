@@ -152,6 +152,12 @@ func (s *Scanner) runScan(ctx context.Context, full bool, onlySourceID string) {
 		}
 	}
 
+	if merged, err := s.db.ConsolidateSplitAlbums(); err != nil {
+		log.Printf("[scanner] consolidate split albums: %v", err)
+	} else if merged > 0 {
+		log.Printf("[scanner] consolidated %d split soundtrack/compilation album entries", merged)
+	}
+
 	_ = s.db.CleanupOrphans()
 
 	st := s.Status()
